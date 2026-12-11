@@ -119,10 +119,15 @@ export function evaluateWeek({
 
       const hasExplicitCell = cell !== undefined;
       const isOffOrNb = status === 'OFF' || status === 'NB';
+      const isConfiguredFixedOff =
+        emp.fixedOffDay !== null &&
+        emp.fixedOffDay !== undefined &&
+        Number(emp.fixedOffDay) === day;
       if (
         hasExplicitCell &&
         WEEKEND_DAY_INDICES.has(day) &&
         isOffOrNb &&
+        !isConfiguredFixedOff &&
         emp.canWorkDay &&
         emp.targetDayShifts >= 6
       ) {

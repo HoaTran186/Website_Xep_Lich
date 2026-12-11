@@ -147,6 +147,12 @@ export function generateWeeklySchedule({
     const leaveCount = statuses.filter((s) => s === 'LEAVE').length;
     const empOffSet = offDaysByEmp.get(emp.id);
     const empExamDays = getEmployeeExamDays(emp);
+    const hasFixedOffDay =
+      emp.fixedOffDay !== null &&
+      emp.fixedOffDay !== undefined &&
+      Number.isInteger(Number(emp.fixedOffDay)) &&
+      Number(emp.fixedOffDay) >= 0 &&
+      Number(emp.fixedOffDay) <= 6;
 
     if (emp.targetDayShifts === 6) {
       const availableDays = baseCandidateDays.filter(
@@ -180,7 +186,15 @@ export function generateWeeklySchedule({
       };
 
       const chosenOff = new Set();
-      if (leaveCount < 6) {
+      if (hasFixedOffDay) {
+        const fixedDay = Number(emp.fixedOffDay);
+        if (!lockedDays.has(fixedDay) && !empExamDays.has(fixedDay)) {
+          statuses[fixedDay] = 'OFF';
+          chosenOff.add(fixedDay);
+          empOffSet.add(fixedDay);
+          weekdayOffLoad[fixedDay]++;
+        }
+      } else if (leaveCount < 6) {
         const offDay = pickBestOffDay(chosenOff);
         if (offDay !== null) {
           statuses[offDay] = 'OFF';
@@ -257,12 +271,16 @@ export function generateWeeklySchedule({
   // Step 2: Assign NIGHT shifts (17:00 - 06:30)
   const nightWarnings = [];
   if (generateNightShifts) {
-    const nightEligible = employees.filter((e) => e.canWorkNight);
-    const nightCount = new Map(nightEligible.map((e) => [e.id, 0]));
+    const nightEligible = employees.filter((e) => e.canWorkNight || e.defaultFullNight);
+    const fixedFullNight = nightEligible.filter((e) => e.defaultFullNight);
+    const fixedFullNightIds = new Set(fixedFullNight.map((e) => e.id));
+    const rotatingEligible = nightEligible.filter((e) => !fixedFullNightIds.has(e.id));
+
+    const nightCount = new Map(rotatingEligible.map((e) => [e.id, 0]));
     const assignedNightByDay = Array.from({ length: 7 }, () => new Set());
 
     const prevNightCount = new Map(
-      nightEligible.map((e) => {
+      rotatingEligible.map((e) => {
         const prevN = prevWeekNightGrid[e.id] || {};
         let cnt = 0;
         for (let d = 0; d < 7; d++) if (prevN[d]) cnt++;
@@ -271,7 +289,11 @@ export function generateWeeklySchedule({
     );
 
     for (let day = 0; day < 7; day++) {
-      const ranked = [...nightEligible].sort((a, b) => {
+      // Fixed default-full-night staff (e.g. Đồng) are ALWAYS scheduled every night (7/7)
+      const chosenIds = new Set(fixedFullNightIds);
+      const remainingSlots = Math.max(0, nightShiftTarget - chosenIds.size);
+
+      const ranked = [...rotatingEligible].sort((a, b) => {
         const cntDiff = nightCount.get(a.id) - nightCount.get(b.id);
         if (cntDiff !== 0) return cntDiff;
 
@@ -297,17 +319,24 @@ export function generateWeeklySchedule({
         return a.displayOrder - b.displayOrder;
       });
 
-      const chosenCount = Math.min(nightShiftTarget, ranked.length);
-      if (chosenCount < nightShiftTarget) {
-        nightWarnings.push(`Không đủ nhân sự trực đêm ngày thứ ${day + 2} (${chosenCount}/${nightShiftTarget})`);
+      const extraCount = Math.min(remainingSlots, ranked.length);
+      for (const emp of ranked.slice(0, extraCount)) {
+        chosenIds.add(emp.id);
       }
 
-      const chosenIds = new Set(ranked.slice(0, chosenCount).map((e) => e.id));
+      if (chosenIds.size < nightShiftTarget) {
+        nightWarnings.push(
+          `Không đủ nhân sự trực đêm ngày thứ ${day + 2} (${chosenIds.size}/${nightShiftTarget})`
+        );
+      }
+
       for (const emp of nightEligible) {
         const isAssigned = chosenIds.has(emp.id);
         if (isAssigned) {
           assignedNightByDay[day].add(emp.id);
-          nightCount.set(emp.id, nightCount.get(emp.id) + 1);
+          if (nightCount.has(emp.id)) {
+            nightCount.set(emp.id, nightCount.get(emp.id) + 1);
+          }
         }
         nightUpdates.push({
           employeeId: emp.id,

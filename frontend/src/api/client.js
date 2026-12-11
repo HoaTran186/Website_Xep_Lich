@@ -118,3 +118,14 @@ export function deleteConstraint(id) {
     method: 'DELETE'
   });
 }
+
+export function fetchGroups() {
+  return request('/groups');
+}
+
+export function updateGroup(code, payload) {
+  return request(`/groups/${encodeURIComponent(code)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload)
+  });
+}

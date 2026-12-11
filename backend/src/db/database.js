@@ -29,6 +29,8 @@ export function createDatabase(dbPath = ':memory:') {
       annual_leave_quota INTEGER NOT NULL DEFAULT 13 CHECK (annual_leave_quota BETWEEN 0 AND 60),
       initial_leave_used INTEGER NOT NULL DEFAULT 0 CHECK (initial_leave_used BETWEEN 0 AND 60),
       required_on_college_exam INTEGER NOT NULL DEFAULT 0 CHECK (required_on_college_exam IN (0, 1)),
+      default_full_night INTEGER NOT NULL DEFAULT 0 CHECK (default_full_night IN (0, 1)),
+      fixed_off_day INTEGER DEFAULT NULL CHECK (fixed_off_day IS NULL OR (fixed_off_day BETWEEN 0 AND 6)),
       active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
       created_at TEXT NOT NULL
     );
@@ -72,6 +74,16 @@ export function createDatabase(dbPath = ':memory:') {
       value TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS department_groups (
+      code TEXT PRIMARY KEY,
+      label TEXT NOT NULL,
+      short_label TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      allows_dat INTEGER NOT NULL DEFAULT 0 CHECK (allows_dat IN (0, 1)),
+      display_order INTEGER NOT NULL DEFAULT 1,
+      updated_at TEXT NOT NULL
+    );
+
     CREATE INDEX IF NOT EXISTS idx_assignments_week_type
       ON shift_assignments (week_start, shift_type);
     CREATE INDEX IF NOT EXISTS idx_assignments_emp_week
@@ -96,6 +108,12 @@ export function createDatabase(dbPath = ':memory:') {
   }
   if (!empCols.has('required_on_college_exam')) {
     db.exec('ALTER TABLE employees ADD COLUMN required_on_college_exam INTEGER NOT NULL DEFAULT 0;');
+  }
+  if (!empCols.has('default_full_night')) {
+    db.exec('ALTER TABLE employees ADD COLUMN default_full_night INTEGER NOT NULL DEFAULT 0;');
+  }
+  if (!empCols.has('fixed_off_day')) {
+    db.exec('ALTER TABLE employees ADD COLUMN fixed_off_day INTEGER DEFAULT NULL;');
   }
 
   return db;

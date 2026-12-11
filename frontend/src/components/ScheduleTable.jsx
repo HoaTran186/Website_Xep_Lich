@@ -54,11 +54,14 @@ export default function ScheduleTable({
   onMetaChange,
   onToggleExamDay,
   onEditEmployee,
+  onRenameGroup,
   onBlockedAction
 }) {
   const [contextMenu, setContextMenu] = useState(null);
   const [editingTagDay, setEditingTagDay] = useState(null);
   const [tagDraft, setTagDraft] = useState('');
+  const [editingGroupCode, setEditingGroupCode] = useState(null);
+  const [groupNameDraft, setGroupNameDraft] = useState('');
   const [notesDraft, setNotesDraft] = useState(roster?.meta?.notes || '');
   const [nightTargetDraft, setNightTargetDraft] = useState(
     String(roster?.meta?.nightShiftTarget ?? 2)
@@ -228,6 +231,23 @@ export default function ScheduleTable({
     onMetaChange({ dayLabels: nextLabels });
   };
 
+  const startEditGroup = (group) => {
+    if (!onRenameGroup) return;
+    setEditingGroupCode(group.code);
+    setGroupNameDraft(group.shortLabel || group.label || '');
+  };
+
+  const commitGroupName = async (group) => {
+    const clean = groupNameDraft.trim();
+    setEditingGroupCode(null);
+    if (!clean || clean === group.shortLabel || !onRenameGroup) return;
+    try {
+      await onRenameGroup(group.code, { label: clean, shortLabel: clean });
+    } catch {
+      // Toast error handled by parent
+    }
+  };
+
   const commitNotes = () => {
     if (notesDraft !== (meta?.notes || '')) {
       onMetaChange({ notes: notesDraft });
@@ -359,7 +379,7 @@ export default function ScheduleTable({
                               }}
                               title={
                                 dayExamType === 'COLLEGE'
-                                  ? 'Sát hạch Cao Đẳng (tự động full Nhóm 2 sân + CNTT + Cantin Mỹ, Uyên + Diệp/Thúy cả ngày trước) • Bấm để sửa nhãn'
+                                  ? 'Sát hạch Cao Đẳng (tự động full Nhóm 2 sân + Nghĩa + CNTT + Cantin Mỹ, Uyên + Diệp/Thúy cả ngày trước) • Bấm để sửa nhãn'
                                   : dayExamType === 'KTM'
                                     ? 'KTM (tự động full Nhóm 1 + Nhóm 2 + Nhóm 3 + Diệp/Thúy cả ngày trước) • Bấm để sửa nhãn'
                                     : 'Sát hạch toàn trung tâm (tự động full 100% + Diệp/Thúy cả ngày trước) • Bấm để sửa nhãn'
@@ -407,7 +427,7 @@ export default function ScheduleTable({
                               type="button"
                               className="exam-add-btn exam-add-cd-btn no-print"
                               onClick={() => onToggleExamDay?.(idx, true, 'COLLEGE')}
-                              title={`Đặt ${dayName} là Sát hạch Cao Đẳng (SH CĐ) — full Nhóm 2 sân + CNTT + Cantin Mỹ, Uyên + Diệp/Thúy`}
+                              title={`Đặt ${dayName} là Sát hạch Cao Đẳng (SH CĐ) — full Nhóm 2 sân + Nghĩa + CNTT + Cantin Mỹ, Uyên + Diệp/Thúy`}
                             >
                               +CĐ
                             </button>
@@ -490,8 +510,35 @@ export default function ScheduleTable({
                           {sec.group.allowsDat ? 'Có DAT' : 'Không DAT'}
                         </span>
                       </td>
-                      <td className="group-header-cell sticky-c5" title={sec.group.label}>
-                        <strong>{sec.group.shortLabel}</strong>
+                      <td className="group-header-cell sticky-c5" title={`${sec.group.label} • Bấm để đổi tên nhóm`}>
+                        {editingGroupCode === sec.group.code ? (
+                          <input
+                            className="group-name-input"
+                            value={groupNameDraft}
+                            maxLength={60}
+                            autoFocus
+                            onChange={(e) => setGroupNameDraft(e.target.value)}
+                            onBlur={() => commitGroupName(sec.group)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                commitGroupName(sec.group);
+                              } else if (e.key === 'Escape') {
+                                setEditingGroupCode(null);
+                              }
+                            }}
+                          />
+                        ) : (
+                          <button
+                            type="button"
+                            className="group-name-btn"
+                            onClick={() => startEditGroup(sec.group)}
+                            title="Bấm để đổi tên nhóm"
+                          >
+                            <strong>{sec.group.shortLabel}</strong>
+                            <Edit3 size={12} className="group-edit-icon no-print" />
+                          </button>
+                        )}
                       </td>
                       {groupDailyActive.map((cnt, dIdx) => (
                         <td
@@ -628,9 +675,14 @@ export default function ScheduleTable({
                               Boolean(sum.examOffDays?.includes(dayIdx));
                             const isPrepOnlyWarn =
                               isExamOffWarn && !dayExamType && isDiepThuy && Boolean(nextDayExamType);
+                            const isConfiguredFixedOff =
+                              emp.fixedOffDay !== null &&
+                              emp.fixedOffDay !== undefined &&
+                              Number(emp.fixedOffDay) === dayIdx;
                             const isWeekendOffWarn =
                               isWeekend &&
                               (cell.status === 'OFF' || cell.status === 'NB') &&
+                              !isConfiguredFixedOff &&
                               emp.targetDayShifts >= 6;
                             const pairConflicts = sum.pairConflictDays?.[dayIdx] || [];
                             const hasPairConflict = pairConflicts.length > 0;

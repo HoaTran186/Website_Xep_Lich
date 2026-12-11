@@ -135,3 +135,29 @@ description: "Task list for feature 002-weekly-shift-scheduler"
 - [X] T051 Integrate `KTM` and `Diệp/Thúy` prep-day rules across `backend/src/domain/evaluator.js`, `backend/src/domain/auto-scheduler.js`, and `backend/src/db/repository.js`
 - [X] T052 Add `+KTM` header toggle (`ScheduleTable.jsx`), 4-state `AutoScheduleModal` day chips, and warning labels in `frontend/src/`
 - [X] T053 Add unit & contract tests for `KTM` and `Diệp/Thúy` day-of + day-before scheduling, rebuild frontend, and restart server
+
+---
+
+## Phase 14: Default Full-Week Night Duty (`Đồng` — FR-018)
+
+- [X] T054 Add `default_full_night` column + idempotent migration enabling it for `Đồng` in `backend/src/db/database.js` and `backend/src/db/seed-data.js`
+- [X] T055 Pre-populate 7/7 night shifts on new weeks in `backend/src/db/repository.js` and lock `defaultFullNight` staff in `backend/src/domain/auto-scheduler.js`
+- [X] T056 Add `defaultFullNight` checkbox & badge in `frontend/src/components/EmployeeModal.jsx` and `frontend/src/components/ScheduleTable.jsx`
+- [X] T057 Add unit & contract tests for `defaultFullNight` (`Đồng`), rebuild frontend, and restart server
+
+---
+
+## Phase 15: Fixed Weekly Day Off (`Vân` — Chủ nhật — FR-019)
+
+- [X] T058 Add `fixed_off_day` column + idempotent migration setting `6` (Chủ nhật) for `Vân` in `backend/src/db/database.js` and `backend/src/db/seed-data.js`
+- [X] T059 Enforce `fixedOffDay` scheduling in `backend/src/domain/auto-scheduler.js`, suppress false `WEEKEND_OFF` warning on `fixedOffDay` in `backend/src/domain/evaluator.js`, and expose in `backend/src/db/repository.js`
+- [X] T060 Add `fixedOffDay` dropdown & badge in `frontend/src/components/EmployeeModal.jsx` and suppress false weekend icon on `fixedOffDay` in `frontend/src/components/ScheduleTable.jsx`
+- [X] T061 Add unit & contract tests for `Vân` fixed Sunday off, rebuild frontend, and restart server
+
+---
+
+## Phase 16: Editable Department Group Names (FR-020)
+
+- [X] T062 Add `department_groups` table, idempotent seed, `listGroups`/`updateGroup` repository methods, and `GET/PATCH /api/groups` endpoints in `backend/src/`
+- [X] T063 Wire live `groups` across `App.jsx`, `PaintToolbar.jsx`, `ConstraintModal.jsx`, `ScheduleTable.jsx` (inline rename), and `EmployeeModal.jsx` (rename tab)
+- [X] T064 Add FR-020 contract tests, rebuild frontend, and restart server

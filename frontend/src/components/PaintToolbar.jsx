@@ -12,6 +12,7 @@ export const BRUSH_MODES = [
 ];
 
 export default function PaintToolbar({
+  groups = DEPARTMENT_GROUPS,
   brushMode,
   onSelectBrush,
   searchQuery,
@@ -59,7 +60,7 @@ export default function PaintToolbar({
           <Layers size={14} />
           <select value={groupFilter} onChange={(e) => onGroupFilterChange(e.target.value)}>
             <option value="ALL">Tất cả 4 nhóm</option>
-            {DEPARTMENT_GROUPS.map((g) => (
+            {groups.map((g) => (
               <option key={g.code} value={g.code}>
                 {g.order}. {g.shortLabel}
               </option>

@@ -37,6 +37,11 @@ function mapEmployeeRow(row) {
     initialLeaveUsed: Number(row.initial_leave_used ?? 0),
     requiredOnCollegeExam:
       row.department_group === 'GV_SAN' || Boolean(row.required_on_college_exam),
+    defaultFullNight: Boolean(row.default_full_night),
+    fixedOffDay:
+      row.fixed_off_day === null || row.fixed_off_day === undefined
+        ? null
+        : Number(row.fixed_off_day),
     active: Boolean(row.active),
     createdAt: row.created_at
   };
@@ -54,6 +59,84 @@ function parseDayLabels(jsonStr) {
 export class ScheduleRepository {
   constructor(db) {
     this.db = db;
+  }
+
+  listGroups() {
+    const rows = this.db
+      .prepare('SELECT * FROM department_groups ORDER BY display_order ASC, code ASC')
+      .all();
+    if (rows.length === 0) {
+      return DEPARTMENT_GROUPS.map((g) => ({ ...g }));
+    }
+    return rows.map((r) => ({
+      code: r.code,
+      label: r.label,
+      shortLabel: r.short_label,
+      description: r.description || '',
+      allowsDat: Boolean(r.allows_dat),
+      order: Number(r.display_order),
+      updatedAt: r.updated_at
+    }));
+  }
+
+  updateGroup(code, input = {}) {
+    if (!VALID_DEPARTMENT_GROUPS.has(code)) {
+      throw new NotFoundError(`Department group '${code}' not found`);
+    }
+    const existing = this.db
+      .prepare('SELECT * FROM department_groups WHERE code = ?')
+      .get(code);
+    if (!existing) {
+      throw new NotFoundError(`Department group '${code}' not found`);
+    }
+
+    const errors = [];
+    const hasLabel = input.label !== undefined;
+    const hasShortLabel = input.shortLabel !== undefined;
+
+    const label = hasLabel
+      ? typeof input.label === 'string'
+        ? input.label.trim()
+        : ''
+      : existing.label;
+    if (label.length < 1 || label.length > 100) {
+      errors.push('Tên nhóm phải dài từ 1 đến 100 ký tự');
+    }
+
+    let shortLabel;
+    if (hasShortLabel) {
+      const rawShort = typeof input.shortLabel === 'string' ? input.shortLabel.trim() : '';
+      shortLabel = rawShort || label.slice(0, 60);
+    } else if (hasLabel) {
+      shortLabel = label.slice(0, 60);
+    } else {
+      shortLabel = existing.short_label;
+    }
+    if (shortLabel.length < 1 || shortLabel.length > 60) {
+      errors.push('Tên ngắn hiển thị của nhóm phải dài từ 1 đến 60 ký tự');
+    }
+
+    const description =
+      input.description !== undefined
+        ? typeof input.description === 'string'
+          ? input.description.trim().slice(0, 240)
+          : ''
+        : existing.description || '';
+
+    if (errors.length > 0) {
+      throw new ValidationError('Invalid group input', errors);
+    }
+
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `UPDATE department_groups
+         SET label = ?, short_label = ?, description = ?, updated_at = ?
+         WHERE code = ?`
+      )
+      .run(label, shortLabel, description, now, code);
+
+    return this.listGroups().find((g) => g.code === code);
   }
 
   listEmployees({ includeInactive = false } = {}) {
@@ -120,6 +203,14 @@ export class ScheduleRepository {
       errors.push('departmentGroup must be one of GV_DAT, GV_SAN, NV_VAN_PHONG, NV_HO_TRO');
     }
 
+    let fixedOffDay = null;
+    if (input.fixedOffDay !== undefined && input.fixedOffDay !== null && input.fixedOffDay !== '') {
+      fixedOffDay = Number(input.fixedOffDay);
+      if (!Number.isInteger(fixedOffDay) || fixedOffDay < 0 || fixedOffDay > 6) {
+        errors.push('fixedOffDay must be null or an integer between 0 and 6');
+      }
+    }
+
     let displayOrder;
     if (input.displayOrder !== undefined && input.displayOrder !== null && input.displayOrder !== '') {
       displayOrder = Number(input.displayOrder);
@@ -136,7 +227,8 @@ export class ScheduleRepository {
     }
 
     const canWorkDay = input.canWorkDay === undefined ? 1 : input.canWorkDay ? 1 : 0;
-    const canWorkNight = input.canWorkNight ? 1 : 0;
+    const defaultFullNight = input.defaultFullNight ? 1 : 0;
+    const canWorkNight = defaultFullNight || input.canWorkNight ? 1 : 0;
     const groupAllowsDat = GROUP_ALLOWS_DAT.get(departmentGroup) ?? false;
     const canDoDat = groupAllowsDat ? (input.canDoDat === undefined ? 1 : input.canDoDat ? 1 : 0) : 0;
     const requiredOnCollegeExam =
@@ -146,8 +238,8 @@ export class ScheduleRepository {
     const res = this.db
       .prepare(
         `INSERT INTO employees
-         (full_name, short_name, display_order, department_group, can_work_day, can_work_night, can_do_dat, target_day_shifts, initial_nb_balance, annual_leave_quota, initial_leave_used, required_on_college_exam, active, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`
+         (full_name, short_name, display_order, department_group, can_work_day, can_work_night, can_do_dat, target_day_shifts, initial_nb_balance, annual_leave_quota, initial_leave_used, required_on_college_exam, default_full_night, fixed_off_day, active, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`
       )
       .run(
         fullName,
@@ -162,6 +254,8 @@ export class ScheduleRepository {
         annualLeaveQuota,
         initialLeaveUsed,
         requiredOnCollegeExam,
+        defaultFullNight,
+        fixedOffDay,
         now
       );
 
@@ -236,14 +330,35 @@ export class ScheduleRepository {
       errors.push('departmentGroup must be one of GV_DAT, GV_SAN, NV_VAN_PHONG, NV_HO_TRO');
     }
 
+    let fixedOffDay = existing.fixedOffDay;
+    if (input.fixedOffDay !== undefined) {
+      if (input.fixedOffDay === null || input.fixedOffDay === '') {
+        fixedOffDay = null;
+      } else {
+        fixedOffDay = Number(input.fixedOffDay);
+        if (!Number.isInteger(fixedOffDay) || fixedOffDay < 0 || fixedOffDay > 6) {
+          errors.push('fixedOffDay must be null or an integer between 0 and 6');
+        }
+      }
+    }
+
     if (errors.length > 0) {
       throw new ValidationError('Invalid employee update', errors);
     }
 
     const canWorkDay =
       input.canWorkDay !== undefined ? (input.canWorkDay ? 1 : 0) : existing.canWorkDay ? 1 : 0;
-    const canWorkNight =
-      input.canWorkNight !== undefined
+    const defaultFullNight =
+      input.defaultFullNight !== undefined
+        ? input.defaultFullNight
+          ? 1
+          : 0
+        : existing.defaultFullNight
+          ? 1
+          : 0;
+    const canWorkNight = defaultFullNight
+      ? 1
+      : input.canWorkNight !== undefined
         ? input.canWorkNight
           ? 1
           : 0
@@ -280,7 +395,8 @@ export class ScheduleRepository {
         `UPDATE employees
          SET full_name = ?, short_name = ?, display_order = ?, department_group = ?, can_work_day = ?,
              can_work_night = ?, can_do_dat = ?, target_day_shifts = ?, initial_nb_balance = ?,
-             annual_leave_quota = ?, initial_leave_used = ?, required_on_college_exam = ?, active = ?
+             annual_leave_quota = ?, initial_leave_used = ?, required_on_college_exam = ?,
+             default_full_night = ?, fixed_off_day = ?, active = ?
          WHERE id = ?`
       )
       .run(
@@ -296,6 +412,8 @@ export class ScheduleRepository {
         annualLeaveQuota,
         initialLeaveUsed,
         requiredOnCollegeExam,
+        defaultFullNight,
+        fixedOffDay,
         active,
         existing.id
       );
@@ -454,7 +572,46 @@ export class ScheduleRepository {
       .map((r) => r.week_start);
   }
 
-  ensureWeek(rawWeekStart) {
+  _seedDefaultAssignmentsForWeek(weekStart) {
+    // 1. Pre-seed 7/7 default night shifts (e.g. Đồng)
+    const defaultNightEmps = this.db
+      .prepare('SELECT id FROM employees WHERE active = 1 AND default_full_night = 1')
+      .all();
+    if (defaultNightEmps.length > 0) {
+      const insertNight = this.db.prepare(
+        `INSERT OR IGNORE INTO shift_assignments
+         (week_start, employee_id, day_index, shift_type, status, custom_label)
+         VALUES (?, ?, ?, 'NIGHT', 'NIGHT', NULL)`
+      );
+      for (const emp of defaultNightEmps) {
+        for (let d = 0; d < 7; d++) {
+          insertNight.run(weekStart, Number(emp.id), d);
+        }
+      }
+    }
+
+    // 2. Pre-seed fixed-off-day employees (e.g. Vân: Mon–Sat WORK, Sun OFF)
+    const fixedOffEmps = this.db
+      .prepare(
+        'SELECT id, fixed_off_day FROM employees WHERE active = 1 AND can_work_day = 1 AND fixed_off_day IS NOT NULL'
+      )
+      .all();
+    if (fixedOffEmps.length > 0) {
+      const insertDay = this.db.prepare(
+        `INSERT OR IGNORE INTO shift_assignments
+         (week_start, employee_id, day_index, shift_type, status, custom_label)
+         VALUES (?, ?, ?, 'DAY', ?, NULL)`
+      );
+      for (const emp of fixedOffEmps) {
+        const offDay = Number(emp.fixed_off_day);
+        for (let d = 0; d < 7; d++) {
+          insertDay.run(weekStart, Number(emp.id), d, d === offDay ? 'OFF' : 'WORK');
+        }
+      }
+    }
+  }
+
+  ensureWeek(rawWeekStart, { seedDefaultNights = true, seedDefaults = seedDefaultNights } = {}) {
     const weekStart = normalizeWeekStart(rawWeekStart);
     const existing = this.db
       .prepare('SELECT * FROM weeks WHERE week_start = ?')
@@ -466,6 +623,11 @@ export class ScheduleRepository {
            VALUES (?, '{}', 2, '', ?)`
         )
         .run(weekStart, new Date().toISOString());
+
+      // Pre-seed default assignments (Đồng 7/7 NIGHT, Vân Mon–Sat WORK + Sun OFF) for brand-new weeks
+      if (seedDefaults) {
+        this._seedDefaultAssignmentsForWeek(weekStart);
+      }
     }
     return weekStart;
   }
@@ -584,6 +746,31 @@ export class ScheduleRepository {
       (e) => e.active || referencedEmpIds.has(e.id)
     );
 
+    // For brand-new unsaved weeks, preview default assignments:
+    // - defaultFullNight staff (e.g. Đồng) as 7/7 NIGHT
+    // - fixedOffDay staff (e.g. Vân, fixedOffDay = 6) as Mon–Sat WORK + Sun OFF
+    if (!weekRow) {
+      for (const emp of employees) {
+        if (!emp.active) continue;
+        if (emp.defaultFullNight) {
+          if (!nightGrid[emp.id]) nightGrid[emp.id] = {};
+          for (let d = 0; d < 7; d++) {
+            nightGrid[emp.id][d] = true;
+          }
+        }
+        if (emp.canWorkDay && emp.fixedOffDay !== null && emp.fixedOffDay !== undefined) {
+          if (!dayGrid[emp.id]) dayGrid[emp.id] = {};
+          const offDay = Number(emp.fixedOffDay);
+          for (let d = 0; d < 7; d++) {
+            dayGrid[emp.id][d] = {
+              status: d === offDay ? 'OFF' : 'WORK',
+              customLabel: null
+            };
+          }
+        }
+      }
+    }
+
     const dates = getWeekDates(weekStart);
     const leaveYear = Number(weekStart.slice(0, 4));
     const examDayTypes = getExamDayTypesFromLabels(meta.dayLabels);
@@ -614,7 +801,7 @@ export class ScheduleRepository {
         examDays,
         examDayTypes
       },
-      groups: DEPARTMENT_GROUPS,
+      groups: this.listGroups(),
       employees,
       constraints,
       dayGrid,
@@ -1042,10 +1229,11 @@ export class ScheduleRepository {
   }
 
   clearWeekShifts(rawWeekStart) {
-    const weekStart = this.ensureWeek(rawWeekStart);
+    const weekStart = this.ensureWeek(rawWeekStart, { seedDefaults: false });
     this.db.exec('BEGIN');
     try {
       this.db.prepare('DELETE FROM shift_assignments WHERE week_start = ?').run(weekStart);
+      this._seedDefaultAssignmentsForWeek(weekStart);
       this.db
         .prepare('UPDATE weeks SET updated_at = ? WHERE week_start = ?')
         .run(new Date().toISOString(), weekStart);

@@ -6,8 +6,10 @@ import {
   setExamDay,
   autoGenerateWeek,
   copyFromWeek,
-  clearWeekShifts
+  clearWeekShifts,
+  updateGroup
 } from './api/client.js';
+import { DEPARTMENT_GROUPS } from './constants/groups.js';
 import TopBar from './components/TopBar.jsx';
 import PaintToolbar from './components/PaintToolbar.jsx';
 import SummaryPanel from './components/SummaryPanel.jsx';
@@ -225,6 +227,23 @@ export default function App() {
     }
   };
 
+  const handleRenameGroup = useCallback(
+    async (code, payload) => {
+      try {
+        const res = await updateGroup(code, payload);
+        if (res.groups) {
+          setRoster((prev) => (prev ? { ...prev, groups: res.groups } : prev));
+        }
+        showToast('ok', `Đã đổi tên nhóm thành "${res.group?.shortLabel || res.group?.label}".`);
+        return res;
+      } catch (err) {
+        showToast('error', `Không thể đổi tên nhóm: ${err.message}`);
+        throw err;
+      }
+    },
+    [showToast]
+  );
+
   const handleClearWeek = async () => {
     if (!roster) return;
     if (!window.confirm(`Xóa trắng toàn bộ ô lịch của tuần ${roster.weekStart}?`)) {
@@ -340,6 +359,7 @@ export default function App() {
         />
 
         <PaintToolbar
+          groups={roster?.groups?.length ? roster.groups : DEPARTMENT_GROUPS}
           brushMode={brushMode}
           onSelectBrush={setBrushMode}
           searchQuery={searchQuery}
@@ -393,6 +413,7 @@ export default function App() {
             onMetaChange={handleMetaChange}
             onToggleExamDay={handleToggleExamDay}
             onEditEmployee={(empId) => setEmployeeModal({ open: true, employeeId: empId })}
+            onRenameGroup={handleRenameGroup}
             onBlockedAction={(msg) => showToast('error', msg)}
           />
         )}
@@ -412,6 +433,7 @@ export default function App() {
       <ConstraintModal
         open={constraintModalOpen}
         employees={roster?.employees || []}
+        groups={roster?.groups?.length ? roster.groups : DEPARTMENT_GROUPS}
         onClose={() => setConstraintModalOpen(false)}
         onChanged={() => loadWeek(weekStart)}
       />
@@ -419,6 +441,8 @@ export default function App() {
       <EmployeeModal
         open={employeeModal.open}
         initialEmployeeId={employeeModal.employeeId}
+        groups={roster?.groups?.length ? roster.groups : DEPARTMENT_GROUPS}
+        onRenameGroup={handleRenameGroup}
         onClose={() => setEmployeeModal({ open: false, employeeId: null })}
         onChanged={() => loadWeek(weekStart)}
       />

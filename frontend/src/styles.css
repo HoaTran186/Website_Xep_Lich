@@ -866,6 +866,16 @@ body {
   color: #0f766e;
 }
 
+.tag-full-night {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.tag-fixed-off {
+  background: #fef3c7;
+  color: #92400e;
+}
+
 .tag-inline-input {
   margin-top: 2px;
   width: 72px;
@@ -999,6 +1009,52 @@ body {
 .group-header-cell {
   text-align: left !important;
   padding-left: 10px !important;
+}
+
+.group-name-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 2px 5px;
+  margin-left: -5px;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.group-name-btn:hover {
+  background: rgba(255, 255, 255, 0.72);
+  border-color: rgba(15, 23, 42, 0.16);
+}
+
+.group-edit-icon {
+  opacity: 0.45;
+  flex-shrink: 0;
+  transition: opacity 0.12s ease;
+}
+
+.group-name-btn:hover .group-edit-icon {
+  opacity: 1;
+}
+
+.group-name-input {
+  width: 100%;
+  min-width: 110px;
+  padding: 2px 6px;
+  border: 1px solid var(--blue);
+  border-radius: 6px;
+  background: #ffffff;
+  color: var(--text);
+  font-size: 0.78rem;
+  font-weight: 700;
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.18);
 }
 
 .group-header-inner {
@@ -1234,13 +1290,15 @@ body {
 
 .constraint-add-form {
   display: grid;
-  grid-template-columns: 1fr auto 1fr 1.2fr auto;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) minmax(0, 1.2fr) auto;
   gap: 8px;
   align-items: center;
 }
 
 .constraint-add-form select,
 .constraint-add-form input {
+  width: 100%;
+  min-width: 0;
   padding: 7px 9px;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -1494,6 +1552,7 @@ body {
   display: grid;
   place-items: center;
   padding: 16px;
+  overflow-y: auto;
 }
 
 .modal-card {
@@ -1501,12 +1560,15 @@ body {
   border-radius: 14px;
   width: 100%;
   max-width: 540px;
+  max-height: calc(100vh - 32px);
+  display: flex;
+  flex-direction: column;
   box-shadow: 0 20px 50px rgba(15, 23, 42, 0.25);
   overflow: hidden;
 }
 
 .modal-wide {
-  max-width: 860px;
+  max-width: min(960px, calc(100vw - 32px));
 }
 
 .modal-header {
@@ -1515,6 +1577,7 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-shrink: 0;
 }
 
 .modal-title {
@@ -1526,6 +1589,105 @@ body {
 .modal-title h2 {
   margin: 0;
   font-size: 1rem;
+}
+
+.modal-header-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.modal-tabs {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border-soft);
+  gap: 3px;
+}
+
+.modal-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.modal-tab-btn:hover {
+  color: var(--text);
+}
+
+.modal-tab-btn.active {
+  background: var(--surface);
+  color: var(--blue);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1);
+}
+
+.group-editor-panel {
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+  min-height: 0;
+  flex: 1;
+}
+
+.group-editor-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.group-editor-card {
+  border: 1px solid var(--border-soft);
+  border-left-width: 4px;
+  border-radius: 10px;
+  padding: 12px 14px;
+  background: var(--surface-alt);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.group-card-GV_DAT { border-left-color: #0284c7; }
+.group-card-GV_SAN { border-left-color: #0d9488; }
+.group-card-NV_VAN_PHONG { border-left-color: #4f46e5; }
+.group-card-NV_HO_TRO { border-left-color: #c026d3; }
+
+.group-editor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.group-editor-badges {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.group-member-cnt {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.group-editor-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
+  gap: 10px 12px;
 }
 
 .icon-close {
@@ -1546,6 +1708,8 @@ body {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  overflow-y: auto;
+  min-height: 0;
 }
 
 .modal-desc {
@@ -1619,14 +1783,18 @@ body {
 /* Employee Modal */
 .emp-modal-grid {
   display: grid;
-  grid-template-columns: 330px 1fr;
-  min-height: 460px;
+  grid-template-columns: 300px minmax(0, 1fr);
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
 }
 
 .emp-list-pane {
   border-right: 1px solid var(--border-soft);
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  min-height: 0;
   background: var(--surface-alt);
 }
 
@@ -1636,11 +1804,15 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
 }
 
 .emp-scroll {
   overflow-y: auto;
-  max-height: 430px;
+  flex: 1;
+  min-height: 0;
+  max-height: calc(100vh - 150px);
   padding: 6px;
   display: flex;
   flex-direction: column;
@@ -1719,6 +1891,9 @@ body {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .emp-form-pane h3 {
@@ -1728,14 +1903,15 @@ body {
 
 .form-grid-2 {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px 12px;
 }
 
 .field {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  min-width: 0;
 }
 
 .field span {
@@ -1746,6 +1922,9 @@ body {
 
 .field input,
 .field select {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
   padding: 7px 10px;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -1808,16 +1987,27 @@ body {
   }
 }
 
-@media (max-width: 1024px) {
+@media (max-width: 860px) {
   .constraint-add-form {
     grid-template-columns: 1fr;
   }
   .emp-modal-grid {
     grid-template-columns: 1fr;
+    overflow-y: auto;
   }
   .emp-list-pane {
     border-right: none;
     border-bottom: 1px solid var(--border-soft);
+  }
+  .emp-scroll {
+    max-height: 220px;
+  }
+  .emp-form-pane {
+    overflow-y: visible;
+  }
+  .form-grid-2,
+  .group-editor-fields {
+    grid-template-columns: 1fr;
   }
 }
 

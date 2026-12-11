@@ -311,8 +311,8 @@ test('Contract FR-015: POST /api/weeks/:weekStart/exam-day immediately fills all
     });
     assert.equal(examRes.status, 200);
     const examData = await examRes.json();
-    // 33 staff on Tuesday (day 1) + Diệp/Thúy prep day on Monday (day 0) = 34 cells
-    assert.equal(examData.autoFilledCount, 34);
+    // 32 other staff on Tuesday (day 1; Vân already defaults to Mon–Sat WORK) + Diệp/Thúy prep day on Monday (day 0) = 33 newly filled cells
+    assert.equal(examData.autoFilledCount, 33);
     assert.equal(examData.evaluation.dailyDayActiveCounts[1], 33);
     const diepThuy = examData.employees.find((e) => e.fullName === 'Diệp/Thúy');
     assert.equal(examData.dayGrid[diepThuy.id]?.['0']?.status, 'WORK');
@@ -345,13 +345,14 @@ test('Contract FR-016: Sát hạch Cao Đẳng (SH CĐ) fills exact 13 required 
     assert.equal(res.status, 200);
     const data = await res.json();
 
-    // 13 (Group 2 sân + CNTT + Cantin) + Diệp/Thúy on day 2 & day 1 (day before) = 15 cells
-    assert.equal(data.autoFilledCount, 15);
+    // 14 (Nghĩa + Group 2 sân + CNTT + Cantin) + Diệp/Thúy on day 2 & day 1 (day before) = 16 cells
+    assert.equal(data.autoFilledCount, 16);
     assert.equal(data.meta.dayLabels['2'], 'SH CĐ');
     assert.equal(data.meta.examDayTypes['2'], 'COLLEGE');
 
     const byName = (name) => data.employees.find((e) => e.fullName === name);
     const mustWork = [
+      'Nghĩa',
       'Tú', 'Thức', 'Lộc', 'Thanh Duy', 'Kiệt', 'Hoàng Duy', 'Quý',
       'Thanh Sơn', 'Hữu Hòa', 'Trọng Duy', 'Trúc',
       'Mỹ', 'Uyên', 'Diệp/Thúy'
@@ -364,7 +365,7 @@ test('Contract FR-016: Sát hạch Cao Đẳng (SH CĐ) fills exact 13 required 
     assert.equal(data.dayGrid[byName('Diệp/Thúy').id]?.['1']?.status, 'WORK');
 
     // Non-required staff should remain untouched on empty week
-    for (const other of ['Nghĩa', 'Lâm', 'Châu', 'Chi']) {
+    for (const other of ['Đồng', 'Lâm', 'Châu', 'Chi']) {
       const emp = byName(other);
       assert.equal(data.dayGrid[emp.id]?.['2'], undefined, `Expected ${other} untouched on SH CĐ`);
     }
@@ -401,8 +402,8 @@ test('Contract FR-017: KTM fills Group 1 (8) + Group 2 (7) + Group 3 (13) + Di�
     assert.equal(res.status, 200);
     const data = await res.json();
 
-    // 8 (GV_DAT) + 7 (GV_SAN) + 13 (NV_VAN_PHONG) + Diệp/Thúy on day 3 & day 2 = 30 cells
-    assert.equal(data.autoFilledCount, 30);
+    // 8 (GV_DAT) + 7 (GV_SAN) + 12 other (NV_VAN_PHONG; Vân already defaults to Mon–Sat WORK) + Diệp/Thúy on day 3 & day 2 = 29 newly filled cells
+    assert.equal(data.autoFilledCount, 29);
     assert.equal(data.meta.dayLabels['3'], 'KTM');
     assert.equal(data.meta.examDayTypes['3'], 'KTM');
 
@@ -441,5 +442,152 @@ test('Contract FR-017: KTM fills Group 1 (8) + Group 2 (7) + Group 3 (13) + Di�
         (w) => w.code === 'EXAM_DAY_OFF' && w.employeeId === diepThuy.id && w.dayIndex === 2
       )
     );
+  });
+});
+
+test('Contract FR-018: Đồng defaults to full 7/7 night shifts on new weeks, persists on edit, allows manual toggle off, and stays 7/7 on auto-generate', async () => {
+  await withTestServer(async (baseUrl) => {
+    // 1. Brand-new unsaved week 2027-02-01 immediately previews Đồng 7/7 nights
+    const newWeek = await (await fetch(`${baseUrl}/api/weeks/2027-02-01`)).json();
+    const dong = newWeek.employees.find((e) => e.fullName === 'Đồng');
+    assert.equal(dong.defaultFullNight, true);
+    assert.equal(newWeek.evaluation.employeeSummaries[dong.id].nightWorked, 7);
+    assert.deepEqual(newWeek.evaluation.dailyNightCounts, [1, 1, 1, 1, 1, 1, 1]);
+
+    // 2. Editing a single DAY cell persists Đồng's 7 default night shifts cleanly
+    const afterDayEdit = await (
+      await fetch(`${baseUrl}/api/weeks/2027-02-01/cells`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          updates: [{ employeeId: dong.id, dayIndex: 0, shiftType: 'DAY', status: 'WORK' }]
+        })
+      })
+    ).json();
+    assert.equal(afterDayEdit.evaluation.employeeSummaries[dong.id].nightWorked, 7);
+
+    // 3. Manual override turning off Tuesday night reduces Đồng to 6 nights
+    const afterOff = await (
+      await fetch(`${baseUrl}/api/weeks/2027-02-01/cells`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          updates: [{ employeeId: dong.id, dayIndex: 1, shiftType: 'NIGHT', status: 'NONE' }]
+        })
+      })
+    ).json();
+    assert.equal(afterOff.evaluation.employeeSummaries[dong.id].nightWorked, 6);
+
+    // 4. Auto-generate restores Đồng to 7/7 nights and meets SL trực = 2 every day
+    const afterAuto = await (
+      await fetch(`${baseUrl}/api/weeks/2027-02-01/auto-generate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ nightShiftTarget: 2 })
+      })
+    ).json();
+    assert.equal(afterAuto.evaluation.employeeSummaries[dong.id].nightWorked, 7);
+    assert.deepEqual(afterAuto.evaluation.dailyNightCounts, [2, 2, 2, 2, 2, 2, 2]);
+  });
+});
+
+test('Contract FR-019: Vân has fixedOffDay = 6 (CN), defaults to Mon-Sat WORK + Sun OFF on new/cleared weeks and auto-generate with no weekend warning, still warns on Saturday OFF', async () => {
+  await withTestServer(async (baseUrl) => {
+    // 1. Brand-new unsaved week 2027-02-15 immediately previews Vân Mon-Sat WORK + Sun OFF
+    const preview = await (await fetch(`${baseUrl}/api/weeks/2027-02-15`)).json();
+    const van = preview.employees.find((e) => e.fullName === 'Vân');
+    assert.equal(van.fixedOffDay, 6);
+    for (let d = 0; d <= 5; d++) {
+      assert.equal(preview.dayGrid[van.id][String(d)].status, 'WORK');
+    }
+    assert.equal(preview.dayGrid[van.id]['6'].status, 'OFF');
+    assert.equal(preview.evaluation.employeeSummaries[van.id].dayWorked, 6);
+    assert.equal(preview.evaluation.stats.weekendOffCount, 0);
+
+    // 2. Editing another employee's cell persists Vân's default Mon-Sat WORK + Sun OFF
+    const lam = preview.employees.find((e) => e.fullName === 'Lâm');
+    const afterOtherEdit = await (
+      await fetch(`${baseUrl}/api/weeks/2027-02-15/cells`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          updates: [{ employeeId: lam.id, dayIndex: 0, shiftType: 'DAY', status: 'WORK' }]
+        })
+      })
+    ).json();
+    assert.equal(afterOtherEdit.evaluation.employeeSummaries[van.id].dayWorked, 6);
+    assert.equal(afterOtherEdit.dayGrid[van.id]['6'].status, 'OFF');
+
+    // 3. Auto-generate also schedules Vân Mon-Sat WORK + Sun OFF with 0 weekend warnings
+    const genRes = await fetch(`${baseUrl}/api/weeks/2027-02-08/auto-generate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ avoidWeekendOff: true, nightShiftTarget: 2 })
+    });
+    assert.equal(genRes.status, 200);
+    const data = await genRes.json();
+
+    for (let d = 0; d <= 5; d++) {
+      assert.equal(data.dayGrid[van.id][String(d)].status, 'WORK');
+    }
+    assert.equal(data.dayGrid[van.id]['6'].status, 'OFF');
+    assert.equal(data.evaluation.stats.weekendOffCount, 0);
+
+    // 4. Manually setting Vân OFF on Saturday (day 5 != fixedOffDay 6) still warns WEEKEND_OFF
+    const satOff = await (
+      await fetch(`${baseUrl}/api/weeks/2027-02-08/cells`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          updates: [{ employeeId: van.id, dayIndex: 5, shiftType: 'DAY', status: 'OFF' }]
+        })
+      })
+    ).json();
+    assert.equal(satOff.evaluation.stats.weekendOffCount, 1);
+    assert.deepEqual(satOff.evaluation.employeeSummaries[van.id].weekendOffDays, [5]);
+  });
+});
+
+test('Contract FR-020: GET/PATCH /api/groups persists renamed department groups into roster payload and validates input', async () => {
+  await withTestServer(async (baseUrl) => {
+    const initial = await (await fetch(`${baseUrl}/api/groups`)).json();
+    assert.equal(initial.groups.length, 4);
+    assert.equal(initial.groups[3].code, 'NV_HO_TRO');
+
+    // Rename Group 4 (NV_HO_TRO)
+    const patchRes = await fetch(`${baseUrl}/api/groups/NV_HO_TRO`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        label: 'Tổ Cantin & Hỗ trợ',
+        description: 'Khu vực hỗ trợ chung'
+      })
+    });
+    assert.equal(patchRes.status, 200);
+    const patched = await patchRes.json();
+    assert.equal(patched.group.label, 'Tổ Cantin & Hỗ trợ');
+    assert.equal(patched.group.shortLabel, 'Tổ Cantin & Hỗ trợ');
+    assert.equal(patched.group.description, 'Khu vực hỗ trợ chung');
+    assert.equal(patched.group.allowsDat, false);
+
+    // Subsequent GET /api/weeks/:weekStart reflects the renamed group
+    const roster = await (await fetch(`${baseUrl}/api/weeks/${SAMPLE_WEEK_START}`)).json();
+    const grp4 = roster.groups.find((g) => g.code === 'NV_HO_TRO');
+    assert.equal(grp4.shortLabel, 'Tổ Cantin & Hỗ trợ');
+
+    // Empty name returns 400; unknown group code returns 404
+    const badRes = await fetch(`${baseUrl}/api/groups/NV_HO_TRO`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ label: '   ' })
+    });
+    assert.equal(badRes.status, 400);
+
+    const notFoundRes = await fetch(`${baseUrl}/api/groups/UNKNOWN_CODE`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ label: 'ABC' })
+    });
+    assert.equal(notFoundRes.status, 404);
   });
 });

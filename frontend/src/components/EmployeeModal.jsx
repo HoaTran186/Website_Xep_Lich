@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Users, Plus, Trash2, Save, X, RotateCcw } from 'lucide-react';
+import { Users, Plus, Trash2, Save, X, RotateCcw, Layers, Check } from 'lucide-react';
 import { DEPARTMENT_GROUPS, getGroupMeta } from '../constants/groups.js';
 import {
   fetchEmployees,
@@ -7,6 +7,18 @@ import {
   updateEmployee,
   deleteEmployee
 } from '../api/client.js';
+
+const DAY_OPTIONS = [
+  { value: '', label: 'Linh hoạt (T2–T6)' },
+  { value: '0', label: 'Cố định Thứ 2' },
+  { value: '1', label: 'Cố định Thứ 3' },
+  { value: '2', label: 'Cố định Thứ 4' },
+  { value: '3', label: 'Cố định Thứ 5' },
+  { value: '4', label: 'Cố định Thứ 6' },
+  { value: '5', label: 'Cố định Thứ 7' },
+  { value: '6', label: 'Cố định Chủ nhật' }
+];
+const SHORT_DAY_LABEL = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
 
 const EMPTY_FORM = {
   fullName: '',
@@ -20,16 +32,29 @@ const EMPTY_FORM = {
   initialNbBalance: 0,
   annualLeaveQuota: 13,
   initialLeaveUsed: 0,
-  requiredOnCollegeExam: false
+  requiredOnCollegeExam: false,
+  defaultFullNight: false,
+  fixedOffDay: ''
 };
 
-export default function EmployeeModal({ open, initialEmployeeId = null, onClose, onChanged }) {
+export default function EmployeeModal({
+  open,
+  initialEmployeeId = null,
+  groups = DEPARTMENT_GROUPS,
+  onRenameGroup,
+  onClose,
+  onChanged
+}) {
+  const [activeTab, setActiveTab] = useState('employees');
   const [list, setList] = useState([]);
   const [showInactive, setShowInactive] = useState(false);
   const [selectedId, setSelectedId] = useState(null);
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [groupDrafts, setGroupDrafts] = useState({});
+  const [savingGroupCode, setSavingGroupCode] = useState(null);
+  const [savedGroupCode, setSavedGroupCode] = useState(null);
 
   const loadList = async (incInactive = showInactive) => {
     try {
@@ -43,8 +68,23 @@ export default function EmployeeModal({ open, initialEmployeeId = null, onClose,
   useEffect(() => {
     if (!open) return;
     setError('');
+    if (initialEmployeeId) {
+      setActiveTab('employees');
+    }
     loadList(showInactive);
-  }, [open, showInactive]);
+  }, [open, showInactive, initialEmployeeId]);
+
+  useEffect(() => {
+    if (!open) return;
+    const drafts = {};
+    for (const g of groups) {
+      drafts[g.code] = {
+        shortLabel: g.shortLabel || g.label || '',
+        description: g.description || ''
+      };
+    }
+    setGroupDrafts(drafts);
+  }, [open, groups]);
 
   useEffect(() => {
     if (!open) return;
@@ -76,7 +116,10 @@ export default function EmployeeModal({ open, initialEmployeeId = null, onClose,
       annualLeaveQuota: emp.annualLeaveQuota ?? 13,
       initialLeaveUsed: emp.initialLeaveUsed ?? 0,
       requiredOnCollegeExam:
-        emp.departmentGroup === 'GV_SAN' || Boolean(emp.requiredOnCollegeExam)
+        emp.departmentGroup === 'GV_SAN' || Boolean(emp.requiredOnCollegeExam),
+      defaultFullNight: Boolean(emp.defaultFullNight),
+      fixedOffDay:
+        emp.fixedOffDay === null || emp.fixedOffDay === undefined ? '' : String(emp.fixedOffDay)
     });
   };
 
@@ -97,13 +140,15 @@ export default function EmployeeModal({ open, initialEmployeeId = null, onClose,
         departmentGroup: form.departmentGroup,
         canWorkDay: form.canWorkDay,
         canWorkNight: form.canWorkNight,
-        canDoDat: getGroupMeta(form.departmentGroup).allowsDat ? form.canDoDat : false,
+        canDoDat: getGroupMeta(form.departmentGroup, groups).allowsDat ? form.canDoDat : false,
         targetDayShifts: Number(form.targetDayShifts),
         initialNbBalance: Number(form.initialNbBalance),
         annualLeaveQuota: Number(form.annualLeaveQuota),
         initialLeaveUsed: Number(form.initialLeaveUsed),
         requiredOnCollegeExam:
-          form.departmentGroup === 'GV_SAN' ? true : Boolean(form.requiredOnCollegeExam)
+          form.departmentGroup === 'GV_SAN' ? true : Boolean(form.requiredOnCollegeExam),
+        defaultFullNight: Boolean(form.defaultFullNight),
+        fixedOffDay: form.fixedOffDay === '' ? null : Number(form.fixedOffDay)
       };
       if (form.displayOrder !== '') {
         payload.displayOrder = Number(form.displayOrder);
@@ -156,6 +201,33 @@ export default function EmployeeModal({ open, initialEmployeeId = null, onClose,
     }
   };
 
+  const handleSaveGroup = async (code) => {
+    if (!onRenameGroup) return;
+    const draft = groupDrafts[code];
+    const cleanName = (draft?.shortLabel || '').trim();
+    if (!cleanName) {
+      setError('Tên nhóm không được để trống.');
+      return;
+    }
+    setSavingGroupCode(code);
+    setError('');
+    try {
+      await onRenameGroup(code, {
+        label: cleanName,
+        shortLabel: cleanName,
+        description: (draft?.description || '').trim()
+      });
+      setSavedGroupCode(code);
+      setTimeout(() => {
+        setSavedGroupCode((cur) => (cur === code ? null : cur));
+      }, 2000);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSavingGroupCode(null);
+    }
+  };
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-card modal-wide" onClick={(e) => e.stopPropagation()}>
@@ -164,12 +236,139 @@ export default function EmployeeModal({ open, initialEmployeeId = null, onClose,
             <Users size={19} className="text-blue" />
             <h2>Quản lý danh sách GV / Nhân viên</h2>
           </div>
-          <button type="button" className="icon-close" onClick={onClose}>
-            <X size={18} />
-          </button>
+          <div className="modal-header-right">
+            <div className="modal-tabs" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'employees'}
+                className={`modal-tab-btn ${activeTab === 'employees' ? 'active' : ''}`}
+                onClick={() => {
+                  setActiveTab('employees');
+                  setError('');
+                }}
+              >
+                <Users size={14} /> Nhân viên ({list.length})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'groups'}
+                className={`modal-tab-btn ${activeTab === 'groups' ? 'active' : ''}`}
+                onClick={() => {
+                  setActiveTab('groups');
+                  setError('');
+                }}
+              >
+                <Layers size={14} /> Sửa tên nhóm ({groups.length})
+              </button>
+            </div>
+            <button type="button" className="icon-close" onClick={onClose}>
+              <X size={18} />
+            </button>
+          </div>
         </div>
 
-        <div className="emp-modal-grid">
+        {activeTab === 'groups' ? (
+          <div className="group-editor-panel">
+            <p className="modal-desc">
+              Đổi tên hiển thị cho từng nhóm bộ phận. Tên mới sẽ cập nhật ngay trên bảng lịch, bộ lọc và các danh sách chọn mà vẫn giữ nguyên toàn bộ quy tắc DAT / Sát hạch / KTM của từng nhóm.
+            </p>
+            {error && <div className="form-error">{error}</div>}
+            <div className="group-editor-list">
+              {groups.map((g) => {
+                const draft = groupDrafts[g.code] || {
+                  shortLabel: g.shortLabel || g.label,
+                  description: g.description || ''
+                };
+                const memberCount = list.filter(
+                  (e) => e.active !== false && (e.departmentGroup || 'NV_VAN_PHONG') === g.code
+                ).length;
+                const isSavingThis = savingGroupCode === g.code;
+                const isSavedThis = savedGroupCode === g.code;
+                return (
+                  <div key={g.code} className={`group-editor-card group-card-${g.code}`}>
+                    <div className="group-editor-head">
+                      <div className="group-editor-badges">
+                        <span className="group-order-pill">Nhóm {g.order}</span>
+                        <span className={`group-dat-pill ${g.allowsDat ? 'dat-yes' : 'dat-no'}`}>
+                          {g.allowsDat ? 'Có DAT' : 'Không DAT'}
+                        </span>
+                        <span className="group-member-cnt">{memberCount} nhân viên</span>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        disabled={isSavingThis}
+                        onClick={() => handleSaveGroup(g.code)}
+                      >
+                        {isSavedThis ? (
+                          <>
+                            <Check size={14} /> Đã lưu
+                          </>
+                        ) : (
+                          <>
+                            <Save size={14} /> {isSavingThis ? 'Đang lưu...' : 'Lưu tên nhóm'}
+                          </>
+                        )}
+                      </button>
+                    </div>
+                    <div className="group-editor-fields">
+                      <label className="field">
+                        <span>Tên nhóm hiển thị *</span>
+                        <input
+                          type="text"
+                          maxLength={60}
+                          value={draft.shortLabel}
+                          onChange={(e) =>
+                            setGroupDrafts((prev) => ({
+                              ...prev,
+                              [g.code]: { ...draft, shortLabel: e.target.value }
+                            }))
+                          }
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              handleSaveGroup(g.code);
+                            }
+                          }}
+                          placeholder="Nhập tên nhóm..."
+                        />
+                      </label>
+                      <label className="field">
+                        <span>Mô tả / Ghi chú nhóm</span>
+                        <input
+                          type="text"
+                          maxLength={240}
+                          value={draft.description}
+                          onChange={(e) =>
+                            setGroupDrafts((prev) => ({
+                              ...prev,
+                              [g.code]: { ...draft, description: e.target.value }
+                            }))
+                          }
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              handleSaveGroup(g.code);
+                            }
+                          }}
+                          placeholder="Mô tả ngắn (tùy chọn)"
+                        />
+                      </label>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="modal-footer">
+              <button type="button" className="btn btn-outline" onClick={onClose}>
+                Đóng
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="emp-modal-grid">
           <div className="emp-list-pane">
             <div className="emp-list-header">
               <button type="button" className="btn btn-primary btn-sm" onClick={startNew}>
@@ -198,14 +397,23 @@ export default function EmployeeModal({ open, initialEmployeeId = null, onClose,
                     </div>
                     <div className="emp-item-tags">
                       <span className={`mini-tag tag-group-${emp.departmentGroup || 'NV_VAN_PHONG'}`}>
-                        {getGroupMeta(emp.departmentGroup).shortLabel}
+                        {getGroupMeta(emp.departmentGroup, groups).shortLabel}
                       </span>
                       <span>Ô: {emp.shortName}</span>
                       <span>• {emp.targetDayShifts} ca/tuần</span>
-                      {emp.canWorkNight && <span className="mini-tag tag-night">Trực đêm</span>}
+                      {emp.defaultFullNight ? (
+                        <span className="mini-tag tag-full-night">Đêm 7/7</span>
+                      ) : (
+                        emp.canWorkNight && <span className="mini-tag tag-night">Trực đêm</span>
+                      )}
                       {emp.canDoDat && <span className="mini-tag tag-dat">DAT</span>}
                       {(emp.departmentGroup === 'GV_SAN' || emp.requiredOnCollegeExam) && (
                         <span className="mini-tag tag-cd">SH CĐ</span>
+                      )}
+                      {emp.fixedOffDay !== null && emp.fixedOffDay !== undefined && (
+                        <span className="mini-tag tag-fixed-off">
+                          Nghỉ {SHORT_DAY_LABEL[emp.fixedOffDay]}
+                        </span>
                       )}
                       {!emp.active && <span className="mini-tag tag-off">Đã ẩn</span>}
                     </div>
@@ -314,7 +522,7 @@ export default function EmployeeModal({ open, initialEmployeeId = null, onClose,
                   value={form.departmentGroup}
                   onChange={(e) => {
                     const nextGroup = e.target.value;
-                    const allowsDat = getGroupMeta(nextGroup).allowsDat;
+                    const allowsDat = getGroupMeta(nextGroup, groups).allowsDat;
                     setForm({
                       ...form,
                       departmentGroup: nextGroup,
@@ -324,9 +532,23 @@ export default function EmployeeModal({ open, initialEmployeeId = null, onClose,
                     });
                   }}
                 >
-                  {DEPARTMENT_GROUPS.map((g) => (
+                  {groups.map((g) => (
                     <option key={g.code} value={g.code}>
-                      {g.order}. {g.label}
+                      {g.order}. {g.shortLabel || g.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="field">
+                <span>Ngày nghỉ cố định trong tuần</span>
+                <select
+                  value={form.fixedOffDay}
+                  onChange={(e) => setForm({ ...form, fixedOffDay: e.target.value })}
+                >
+                  {DAY_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
                     </option>
                   ))}
                 </select>
@@ -356,7 +578,8 @@ export default function EmployeeModal({ open, initialEmployeeId = null, onClose,
               <label className="small-check">
                 <input
                   type="checkbox"
-                  checked={form.canWorkNight}
+                  checked={form.canWorkNight || form.defaultFullNight}
+                  disabled={form.defaultFullNight}
                   onChange={(e) => setForm({ ...form, canWorkNight: e.target.checked })}
                 />
                 Đủ điều kiện Ca trực đêm (17:00 – 06:30)
@@ -364,11 +587,25 @@ export default function EmployeeModal({ open, initialEmployeeId = null, onClose,
               <label className="small-check">
                 <input
                   type="checkbox"
-                  checked={getGroupMeta(form.departmentGroup).allowsDat ? form.canDoDat : false}
-                  disabled={!getGroupMeta(form.departmentGroup).allowsDat}
+                  checked={Boolean(form.defaultFullNight)}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      defaultFullNight: e.target.checked,
+                      canWorkNight: e.target.checked ? true : form.canWorkNight
+                    })
+                  }
+                />
+                Mặc định trực đêm full tuần (7/7 đêm)
+              </label>
+              <label className="small-check">
+                <input
+                  type="checkbox"
+                  checked={getGroupMeta(form.departmentGroup, groups).allowsDat ? form.canDoDat : false}
+                  disabled={!getGroupMeta(form.departmentGroup, groups).allowsDat}
                   onChange={(e) => setForm({ ...form, canDoDat: e.target.checked })}
                 />
-                {getGroupMeta(form.departmentGroup).allowsDat
+                {getGroupMeta(form.departmentGroup, groups).allowsDat
                   ? 'Có lựa chọn chạy DAT'
                   : 'Không có mục chọn DAT (nhóm văn phòng)'}
               </label>
@@ -400,6 +637,7 @@ export default function EmployeeModal({ open, initialEmployeeId = null, onClose,
             </div>
           </form>
         </div>
+        )}
       </div>
     </div>
   );

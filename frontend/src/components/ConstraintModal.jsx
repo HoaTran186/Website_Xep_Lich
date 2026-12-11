@@ -8,7 +8,13 @@ import {
   deleteConstraint
 } from '../api/client.js';
 
-export default function ConstraintModal({ open, employees = [], onClose, onChanged }) {
+export default function ConstraintModal({
+  open,
+  employees = [],
+  groups = DEPARTMENT_GROUPS,
+  onClose,
+  onChanged
+}) {
   const [constraints, setConstraints] = useState([]);
   const [empA, setEmpA] = useState('');
   const [empB, setEmpB] = useState('');
@@ -35,10 +41,12 @@ export default function ConstraintModal({ open, employees = [], onClose, onChang
 
   const activeEmployees = employees.filter((e) => e.active !== false);
   const empById = Object.fromEntries(employees.map((e) => [e.id, e]));
-  const groupedEmployeeOptions = DEPARTMENT_GROUPS.map((g) => ({
-    group: g,
-    members: activeEmployees.filter((e) => (e.departmentGroup || 'NV_VAN_PHONG') === g.code)
-  })).filter((sec) => sec.members.length > 0);
+  const groupedEmployeeOptions = groups
+    .map((g) => ({
+      group: g,
+      members: activeEmployees.filter((e) => (e.departmentGroup || 'NV_VAN_PHONG') === g.code)
+    }))
+    .filter((sec) => sec.members.length > 0);
 
   const handleAdd = async (e) => {
     e.preventDefault();
@@ -171,12 +179,12 @@ export default function ConstraintModal({ open, employees = [], onClose, onChang
                     <div className="constraint-pair-names">
                       <strong>{c.employeeAName}</strong>
                       <span className="mini-tag tag-grp">
-                        {getGroupMeta(empById[c.employeeAId]?.departmentGroup).shortLabel}
+                        {getGroupMeta(empById[c.employeeAId]?.departmentGroup, groups).shortLabel}
                       </span>
                       <span className="pair-badge">không nghỉ chung</span>
                       <strong>{c.employeeBName}</strong>
                       <span className="mini-tag tag-grp">
-                        {getGroupMeta(empById[c.employeeBId]?.departmentGroup).shortLabel}
+                        {getGroupMeta(empById[c.employeeBId]?.departmentGroup, groups).shortLabel}
                       </span>
                     </div>
                     {c.note && <div className="constraint-note">{c.note}</div>}

@@ -144,13 +144,21 @@ Người quản lý có thể mở ngăn/màn hình **Quản lý nhân viên** �
   - `evaluateWeek` MUST emit an `EXAM_DAY_OFF` warning whenever an employee is manually set to `OFF` or `NB` on an exam day.
 - **FR-016**: System MUST distinguish **Sát hạch Cao Đẳng (`SH CĐ`)** (`examType = 'COLLEGE'`) from full-center Sát hạch (`SH ST`, `examType = 'FULL'`):
   - Labels matching `SH CĐ` / `SH CD` / `Cao Đẳng` classify as `COLLEGE` exam days; other `SH` / `Sát hạch` labels classify as `FULL` exam days.
-  - Required personnel for `COLLEGE` exam days (`isRequiredForCollegeExam`) MUST automatically include all employees in Group 2 (`GV_SAN`: `Tú`, `Thức`, `Lộc`, `Thanh Duy`, `Kiệt`, `Hoàng Duy`, `Quý`) plus CNTT (`Thanh Sơn`, `Hữu Hòa`, `Trọng Duy`, `Trúc`) and Cantin (`Mỹ`, `Uyên`), configurable via `employees.required_on_college_exam`.
+  - Required personnel for `COLLEGE` exam days (`isRequiredForCollegeExam`) MUST automatically include all employees in Group 2 (`GV_SAN`: `Tú`, `Thức`, `Lộc`, `Thanh Duy`, `Kiệt`, `Hoàng Duy`, `Quý`) plus `Nghĩa`, CNTT (`Thanh Sơn`, `Hữu Hòa`, `Trọng Duy`, `Trúc`), and Cantin (`Mỹ`, `Uyên`), configurable via `employees.required_on_college_exam`.
   - Enabling `SH CĐ` on a day (via `POST /api/weeks/:weekStart/exam-day` or inline label) MUST auto-fill `WORK` ONLY for required college-exam personnel (preserving `DAT` and `LEAVE`), while leaving non-required staff unaffected.
   - `generateWeeklySchedule` MUST guarantee 100% full staffing for all required college-exam personnel on `COLLEGE` exam days while allowing non-required staff to take regular days off, and `evaluateWeek` MUST emit `EXAM_DAY_OFF` only when a required college-exam employee is `OFF`/`NB` on a `SH CĐ` day.
 - **FR-017**: System MUST support **KTM (`examType = 'KTM'`)** days and **Diệp/Thúy Event & Prep-Day Automation**:
   - Labels matching `KTM` classify as `KTM` event days.
   - Required personnel on a `KTM` day MUST automatically include all employees in Group 1 (`GV_DAT`), Group 2 (`GV_SAN`), and Group 3 (`NV_VAN_PHONG`), plus `Diệp/Thúy`.
   - For `Diệp/Thúy` (event-prep staff), whenever any day `d` is marked `FULL` (`SH ST`), `COLLEGE` (`SH CĐ`), or `KTM`, the system MUST automatically schedule `Diệp/Thúy` as `WORK` on BOTH day `d` AND the preceding day `d - 1` (when `d > 0`), and emit an `EXAM_DAY_OFF` warning if manually set to `OFF`/`NB` on either day.
+- **FR-018**: System MUST support a configurable `defaultFullNight` flag on employees (pre-enabled for `Đồng`):
+  - Any new/unsaved week MUST pre-populate all 7 night shifts (`0..6`) for active `defaultFullNight` employees and persist them when the week is initialized (still allowing manual single-night overrides).
+  - `generateWeeklySchedule` MUST always assign all 7 night shifts to `defaultFullNight` employees first and distribute only the remaining daily `nightShiftTarget` slots fairly among other night-eligible employees.
+- **FR-019**: System MUST support a configurable `fixedOffDay` (`0..6`, nullable) on employees (pre-set to `6` = Chủ nhật for `Vân`):
+  - Any new, cleared, or unsaved week MUST automatically pre-populate `WORK` on all days except `fixedOffDay` (`Mon–Sat`) and `OFF` on `fixedOffDay` (`Sun`) for active `fixedOffDay` day employees, persisting cleanly when initialized while still allowing manual overrides.
+  - `generateWeeklySchedule` MUST schedule employees with a `fixedOffDay` as `OFF` on `fixedOffDay` and `WORK` on all remaining non-locked days (preserving `LEAVE`/`DAT` and assigning `NB` on a weekday if `autoUseNb` applies).
+  - `evaluateWeek` and the schedule grid MUST NOT emit a `WEEKEND_OFF` warning when an employee rests on their configured `fixedOffDay`.
+- **FR-020**: System MUST allow administrators to rename the 4 department groups (`GV_DAT`, `GV_SAN`, `NV_VAN_PHONG`, `NV_HO_TRO`) and persist custom group labels/descriptions in SQLite (`GET /api/groups`, `PATCH /api/groups/:code`), immediately reflecting updated names across the schedule grid, group filter, employee modal, and constraint modal without altering underlying group rules (`canDoDat`, `SH CĐ`, `KTM`).
 
 ### Key Entities *(include if feature involves data)*
 

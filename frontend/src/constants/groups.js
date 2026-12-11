@@ -37,6 +37,12 @@ export const GROUP_BY_CODE = Object.fromEntries(
   DEPARTMENT_GROUPS.map((g) => [g.code, g])
 );
 
-export function getGroupMeta(code) {
-  return GROUP_BY_CODE[code] || GROUP_BY_CODE.NV_VAN_PHONG;
+export function getGroupMeta(code, groups = DEPARTMENT_GROUPS) {
+  const list = Array.isArray(groups) && groups.length > 0 ? groups : DEPARTMENT_GROUPS;
+  return (
+    list.find((g) => g.code === code) ||
+    GROUP_BY_CODE[code] ||
+    list.find((g) => g.code === 'NV_VAN_PHONG') ||
+    GROUP_BY_CODE.NV_VAN_PHONG
+  );
 }

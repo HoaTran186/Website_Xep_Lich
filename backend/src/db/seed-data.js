@@ -47,8 +47,8 @@ export const VALID_DEPARTMENT_GROUPS = new Set(DEPARTMENT_GROUPS.map((g) => g.co
  */
 export const SEED_EMPLOYEES = [
   // Group 1: GV chạy DAT (1..8)
-  { fullName: 'Nghĩa', shortName: 'Nghĩa', displayOrder: 1, departmentGroup: 'GV_DAT', canWorkNight: true, canDoDat: true, targetDayShifts: 3, initialNbBalance: 0, dayPattern: ['OFF', 'WORK', 'WORK', 'OFF', 'OFF', 'WORK', 'OFF'], nightDays: [0, 4, 5, 6] },
-  { fullName: 'Đồng', shortName: 'Đồng', displayOrder: 2, departmentGroup: 'GV_DAT', canWorkNight: true, canDoDat: true, targetDayShifts: 6, initialNbBalance: 0, dayPattern: ['WORK', 'WORK', 'WORK', 'WORK', 'WORK', 'WORK', 'WORK'], nightDays: [0, 1, 2, 3, 4, 5, 6] },
+  { fullName: 'Nghĩa', shortName: 'Nghĩa', displayOrder: 1, departmentGroup: 'GV_DAT', canWorkNight: true, canDoDat: true, requiredOnCollegeExam: true, targetDayShifts: 3, initialNbBalance: 0, dayPattern: ['OFF', 'WORK', 'WORK', 'OFF', 'OFF', 'WORK', 'OFF'], nightDays: [0, 4, 5, 6] },
+  { fullName: 'Đồng', shortName: 'Đồng', displayOrder: 2, departmentGroup: 'GV_DAT', canWorkNight: true, defaultFullNight: true, canDoDat: true, targetDayShifts: 6, initialNbBalance: 0, dayPattern: ['WORK', 'WORK', 'WORK', 'WORK', 'WORK', 'WORK', 'WORK'], nightDays: [0, 1, 2, 3, 4, 5, 6] },
   { fullName: 'Lập', shortName: 'Lập', displayOrder: 3, departmentGroup: 'GV_DAT', canWorkNight: true, canDoDat: true, targetDayShifts: 6, initialNbBalance: 0, dayPattern: ['DAT', 'DAT', 'DAT', 'DAT', 'DAT', 'OFF', 'DAT'], nightDays: [1, 2, 3] },
   { fullName: 'Phương', shortName: 'Phương', displayOrder: 4, departmentGroup: 'GV_DAT', canWorkNight: true, canDoDat: true, targetDayShifts: 6, initialNbBalance: 0, dayPattern: ['DAT', 'WORK', 'DAT', 'WORK', 'DAT', 'DAT', 'DAT'], nightDays: [] },
   { fullName: 'Minh', shortName: 'Minh', displayOrder: 5, departmentGroup: 'GV_DAT', canWorkNight: true, canDoDat: true, targetDayShifts: 6, initialNbBalance: 0, dayPattern: ['OFF', 'WORK', 'DAT', 'WORK', 'DAT', 'WORK', 'DAT'], nightDays: [] },
@@ -71,7 +71,7 @@ export const SEED_EMPLOYEES = [
   { fullName: 'Thanh Sơn', shortName: 'Sơn', displayOrder: 17, departmentGroup: 'NV_VAN_PHONG', canWorkNight: false, canDoDat: false, requiredOnCollegeExam: true, targetDayShifts: 6, initialNbBalance: 0, dayPattern: ['WORK', 'WORK', 'WORK', 'WORK', 'OFF', 'WORK', 'WORK'], nightDays: [] },
   { fullName: 'Trọng Duy', shortName: 'Trọng Duy', displayOrder: 18, departmentGroup: 'NV_VAN_PHONG', canWorkNight: false, canDoDat: false, requiredOnCollegeExam: true, targetDayShifts: 6, initialNbBalance: 0, dayPattern: ['WORK', 'WORK', 'WORK', 'OFF', 'WORK', 'WORK', 'WORK'], nightDays: [] },
   { fullName: 'Mỹ', shortName: 'Mỹ', displayOrder: 19, departmentGroup: 'NV_VAN_PHONG', canWorkNight: false, canDoDat: false, requiredOnCollegeExam: true, targetDayShifts: 6, initialNbBalance: 0, dayPattern: ['WORK', 'WORK', 'OFF', 'WORK', 'WORK', 'WORK', 'WORK'], nightDays: [] },
-  { fullName: 'Vân', shortName: 'Vân', displayOrder: 20, departmentGroup: 'NV_VAN_PHONG', canWorkNight: false, canDoDat: false, targetDayShifts: 6, initialNbBalance: 0, dayPattern: ['WORK', 'WORK', 'WORK', 'WORK', 'WORK', 'WORK', 'OFF'], nightDays: [] },
+  { fullName: 'Vân', shortName: 'Vân', displayOrder: 20, departmentGroup: 'NV_VAN_PHONG', canWorkNight: false, canDoDat: false, fixedOffDay: 6, targetDayShifts: 6, initialNbBalance: 0, dayPattern: ['WORK', 'WORK', 'WORK', 'WORK', 'WORK', 'WORK', 'OFF'], nightDays: [] },
   { fullName: 'Uyên', shortName: 'Uyên', displayOrder: 21, departmentGroup: 'NV_VAN_PHONG', canWorkNight: false, canDoDat: false, requiredOnCollegeExam: true, targetDayShifts: 6, initialNbBalance: 0, dayPattern: ['WORK', 'WORK', 'OFF', 'WORK', 'WORK', 'WORK', 'WORK'], nightDays: [] },
   { fullName: 'Thư', shortName: 'Thư', displayOrder: 22, departmentGroup: 'NV_VAN_PHONG', canWorkNight: false, canDoDat: false, targetDayShifts: 6, initialNbBalance: 0, dayPattern: ['WORK', 'WORK', 'OFF', 'WORK', 'WORK', 'WORK', 'WORK'], nightDays: [] },
   { fullName: 'Thuận', shortName: 'Thuận', displayOrder: 23, departmentGroup: 'NV_VAN_PHONG', canWorkNight: true, canDoDat: false, targetDayShifts: 6, initialNbBalance: 0, dayPattern: ['WORK', 'WORK', 'WORK', 'OFF', 'WORK', 'WORK', 'WORK'], nightDays: [] },
@@ -178,6 +178,7 @@ export function ensureEmployeeGroupsMigrated(db) {
 }
 
 export const DEFAULT_COLLEGE_EXAM_NAMES = [
+  'Nghĩa',
   'Thanh Sơn',
   'Hữu Hòa',
   'Trọng Duy',
@@ -188,7 +189,7 @@ export const DEFAULT_COLLEGE_EXAM_NAMES = [
 
 export function ensureCollegeExamFlagsMigrated(db) {
   const flag = db
-    .prepare("SELECT value FROM app_meta WHERE key = 'college_exam_flags_v1'")
+    .prepare("SELECT value FROM app_meta WHERE key = 'college_exam_flags_v2'")
     .get();
   if (flag) {
     return false;
@@ -201,7 +202,7 @@ export function ensureCollegeExamFlagsMigrated(db) {
       "UPDATE employees SET required_on_college_exam = 1 WHERE department_group = 'GV_SAN'"
     ).run();
 
-    // CNTT (Thanh Sơn / Sơn, Hữu Hòa, Trọng Duy, Trúc) + Cantin (Mỹ, Uyên)
+    // Nghĩa + CNTT (Thanh Sơn / Sơn, Hữu Hòa, Trọng Duy, Trúc) + Cantin (Mỹ, Uyên)
     const updateByName = db.prepare(
       'UPDATE employees SET required_on_college_exam = 1 WHERE lower(full_name) = lower(?) OR lower(short_name) = lower(?)'
     );
@@ -210,7 +211,7 @@ export function ensureCollegeExamFlagsMigrated(db) {
     }
 
     db.prepare(
-      "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('college_exam_flags_v1', '1')"
+      "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('college_exam_flags_v2', '1')"
     ).run();
     db.exec('COMMIT');
     return true;
@@ -220,12 +221,185 @@ export function ensureCollegeExamFlagsMigrated(db) {
   }
 }
 
+export function ensureDefaultFullNightMigrated(db) {
+  let changed = false;
+
+  const flag = db
+    .prepare("SELECT value FROM app_meta WHERE key = 'default_full_night_v1'")
+    .get();
+  if (!flag) {
+    db.exec('BEGIN');
+    try {
+      db.prepare(
+        "UPDATE employees SET default_full_night = 1, can_work_night = 1 WHERE lower(full_name) = lower('Đồng') OR lower(short_name) = lower('Đồng')"
+      ).run();
+      db.prepare(
+        "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('default_full_night_v1', '1')"
+      ).run();
+      db.exec('COMMIT');
+      changed = true;
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  // One-time backfill: any existing week saved before FR-018 with 0 night assignments
+  // gets default_full_night staff (Đồng) filled 7/7 nights automatically
+  const backfillFlag = db
+    .prepare("SELECT value FROM app_meta WHERE key = 'default_full_night_backfill_v1'")
+    .get();
+  if (!backfillFlag) {
+    db.exec('BEGIN');
+    try {
+      const weeksWithoutNight = db
+        .prepare(
+          `SELECT w.week_start
+           FROM weeks w
+           WHERE NOT EXISTS (
+             SELECT 1 FROM shift_assignments sa
+             WHERE sa.week_start = w.week_start AND sa.shift_type = 'NIGHT' AND sa.status = 'NIGHT'
+           )`
+        )
+        .all();
+      const defaultNightEmps = db
+        .prepare('SELECT id FROM employees WHERE active = 1 AND default_full_night = 1')
+        .all();
+      if (weeksWithoutNight.length > 0 && defaultNightEmps.length > 0) {
+        const insertNight = db.prepare(
+          `INSERT OR IGNORE INTO shift_assignments
+           (week_start, employee_id, day_index, shift_type, status, custom_label)
+           VALUES (?, ?, ?, 'NIGHT', 'NIGHT', NULL)`
+        );
+        for (const w of weeksWithoutNight) {
+          for (const emp of defaultNightEmps) {
+            for (let d = 0; d < 7; d++) {
+              insertNight.run(w.week_start, Number(emp.id), d);
+            }
+          }
+        }
+      }
+      db.prepare(
+        "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('default_full_night_backfill_v1', '1')"
+      ).run();
+      db.exec('COMMIT');
+      changed = true;
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  return changed;
+}
+
+export function ensureFixedOffDaysMigrated(db) {
+  let changed = false;
+
+  const flag = db
+    .prepare("SELECT value FROM app_meta WHERE key = 'fixed_off_day_van_v1'")
+    .get();
+  if (!flag) {
+    db.exec('BEGIN');
+    try {
+      db.prepare(
+        "UPDATE employees SET fixed_off_day = 6 WHERE lower(full_name) = lower('Vân') OR lower(short_name) = lower('Vân')"
+      ).run();
+      db.prepare(
+        "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('fixed_off_day_van_v1', '1')"
+      ).run();
+      db.exec('COMMIT');
+      changed = true;
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  // One-time backfill: fill missing day cells for fixed_off_day staff (e.g. Vân Mon–Sat WORK, Sun OFF)
+  // in any partially-initialized existing week without overwriting already-saved cells
+  const backfillFlag = db
+    .prepare("SELECT value FROM app_meta WHERE key = 'fixed_off_day_backfill_v1'")
+    .get();
+  if (!backfillFlag) {
+    db.exec('BEGIN');
+    try {
+      const weeks = db.prepare('SELECT week_start FROM weeks').all();
+      const fixedOffEmps = db
+        .prepare(
+          'SELECT id, fixed_off_day FROM employees WHERE active = 1 AND can_work_day = 1 AND fixed_off_day IS NOT NULL'
+        )
+        .all();
+      if (weeks.length > 0 && fixedOffEmps.length > 0) {
+        const insertDay = db.prepare(
+          `INSERT OR IGNORE INTO shift_assignments
+           (week_start, employee_id, day_index, shift_type, status, custom_label)
+           VALUES (?, ?, ?, 'DAY', ?, NULL)`
+        );
+        for (const w of weeks) {
+          for (const emp of fixedOffEmps) {
+            const offDay = Number(emp.fixed_off_day);
+            for (let d = 0; d < 7; d++) {
+              insertDay.run(w.week_start, Number(emp.id), d, d === offDay ? 'OFF' : 'WORK');
+            }
+          }
+        }
+      }
+      db.prepare(
+        "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('fixed_off_day_backfill_v1', '1')"
+      ).run();
+      db.exec('COMMIT');
+      changed = true;
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  return changed;
+}
+
+export function ensureDepartmentGroupsSeeded(db) {
+  const existingCount = db.prepare('SELECT COUNT(*) AS cnt FROM department_groups').get().cnt;
+  if (existingCount >= DEPARTMENT_GROUPS.length) {
+    return false;
+  }
+  const now = new Date().toISOString();
+  const insert = db.prepare(
+    `INSERT OR IGNORE INTO department_groups
+     (code, label, short_label, description, allows_dat, display_order, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  );
+  db.exec('BEGIN');
+  try {
+    for (const g of DEPARTMENT_GROUPS) {
+      insert.run(
+        g.code,
+        g.label,
+        g.shortLabel,
+        g.description || '',
+        g.allowsDat ? 1 : 0,
+        g.order,
+        now
+      );
+    }
+    db.exec('COMMIT');
+    return true;
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
+
 export function seedDatabaseIfEmpty(db) {
+  ensureDepartmentGroupsSeeded(db);
   const row = db.prepare('SELECT COUNT(*) AS cnt FROM employees').get();
   if (row.cnt > 0) {
     ensureDefaultConstraints(db);
     ensureEmployeeGroupsMigrated(db);
     ensureCollegeExamFlagsMigrated(db);
+    ensureDefaultFullNightMigrated(db);
+    ensureFixedOffDaysMigrated(db);
     return false;
   }
 
@@ -245,8 +419,8 @@ export function seedDatabaseIfEmpty(db) {
 
     const insertEmp = db.prepare(
       `INSERT INTO employees
-       (full_name, short_name, display_order, department_group, can_work_day, can_work_night, can_do_dat, target_day_shifts, initial_nb_balance, annual_leave_quota, initial_leave_used, required_on_college_exam, active, created_at)
-       VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, 13, 0, ?, 1, ?)`
+       (full_name, short_name, display_order, department_group, can_work_day, can_work_night, can_do_dat, target_day_shifts, initial_nb_balance, annual_leave_quota, initial_leave_used, required_on_college_exam, default_full_night, fixed_off_day, active, created_at)
+       VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, 13, 0, ?, ?, ?, 1, ?)`
     );
 
     const insertShift = db.prepare(
@@ -266,6 +440,8 @@ export function seedDatabaseIfEmpty(db) {
         emp.targetDayShifts,
         emp.initialNbBalance,
         emp.requiredOnCollegeExam ? 1 : 0,
+        emp.defaultFullNight ? 1 : 0,
+        emp.fixedOffDay ?? null,
         now
       );
       const empId = Number(result.lastInsertRowid);
@@ -285,6 +461,8 @@ export function seedDatabaseIfEmpty(db) {
     ensureDefaultConstraints(db);
     ensureEmployeeGroupsMigrated(db);
     ensureCollegeExamFlagsMigrated(db);
+    ensureDefaultFullNightMigrated(db);
+    ensureFixedOffDaysMigrated(db);
     return true;
   } catch (err) {
     db.exec('ROLLBACK');

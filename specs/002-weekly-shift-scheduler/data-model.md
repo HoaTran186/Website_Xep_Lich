@@ -21,6 +21,8 @@
 | `annual_leave_quota` | `INTEGER` | `NOT NULL DEFAULT 13` (`0..60`) | Hạn mức ngày nghỉ phép có lương (`P`) mỗi năm (mặc định `13`) |
 | `initial_leave_used` | `INTEGER` | `NOT NULL DEFAULT 0` (`0..60`) | Số ngày phép đã sử dụng trong năm trước khi đưa vào hệ thống |
 | `required_on_college_exam` | `INTEGER` | `NOT NULL DEFAULT 0` (`0\|1`) | Bắt buộc đi làm full ngày Sát hạch Cao Đẳng (`SH CĐ`) — mặc định bật cho Nhóm 2 sân + CNTT (`Thanh Sơn`, `Hữu Hòa`, `Trọng Duy`, `Trúc`) + Cantin (`Mỹ`, `Uyên`) |
+| `default_full_night` | `INTEGER` | `NOT NULL DEFAULT 0` (`0\|1`) | Mặc định trực đêm full tuần 7/7 đêm (mặc định bật cho `Đồng`) |
+| `fixed_off_day` | `INTEGER` | `NULL` (`0..6`) | Ngày nghỉ cố định trong tuần (`0`=T2 .. `6`=CN; mặc định `6` cho `Vân`, `NULL` = linh hoạt T2–T6) |
 | `active` | `INTEGER` | `NOT NULL DEFAULT 1` (`0\|1`) | `1` đang làm việc, `0` đã ẩn/ngừng hoạt động |
 | `created_at` | `TEXT` | `NOT NULL` (ISO UTC) | Thời điểm tạo |
 
@@ -58,6 +60,18 @@
 | `active` | `INTEGER` | `NOT NULL DEFAULT 1` (`0\|1`) | Bật / tạm tắt ràng buộc |
 | `created_at` | `TEXT` | `NOT NULL` (ISO UTC) | Thời điểm tạo |
 | **UNIQUE** | | `(employee_a_id, employee_b_id, rule_type)` | Chống tạo trùng cặp |
+
+### 5. Table `department_groups`
+
+| Column | SQLite Type | Constraints | Description |
+|---|---|---|---|
+| `code` | `TEXT` | `PRIMARY KEY` (`GV_DAT`, `GV_SAN`, `NV_VAN_PHONG`, `NV_HO_TRO`) | Mã định danh bất biến cho từng nhóm nghiệp vụ |
+| `label` | `TEXT` | `NOT NULL`, `1..100` chars | Tên đầy đủ của nhóm (có thể chỉnh sửa trên hệ thống) |
+| `short_label` | `TEXT` | `NOT NULL`, `1..60` chars | Tên hiển thị trên tiêu đề nhóm bảng lịch, bộ lọc, nhãn thẻ |
+| `description` | `TEXT` | `NOT NULL DEFAULT ''` | Mô tả / ghi chú nhóm |
+| `allows_dat` | `INTEGER` | `NOT NULL DEFAULT 0` (`0\|1`) | Nhóm có cho phép lựa chọn `DAT` hay không |
+| `display_order` | `INTEGER` | `NOT NULL DEFAULT 1` | Thứ tự nhóm (`1..4`) |
+| `updated_at` | `TEXT` | `NOT NULL` (ISO UTC) | Thời điểm cập nhật cuối |
 
 ## Computed View Models
 

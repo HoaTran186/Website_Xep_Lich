@@ -28,6 +28,24 @@ export function createApp({ repository, frontendDistDir = DEFAULT_FRONTEND_DIST 
     res.json({ status: 'ok', dbReady: true });
   });
 
+  // Department Groups (FR-020: editable group names)
+  app.get('/api/groups', (_req, res, next) => {
+    try {
+      res.json({ groups: repository.listGroups() });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.patch('/api/groups/:code', (req, res, next) => {
+    try {
+      const group = repository.updateGroup(req.params.code, req.body);
+      res.json({ group, groups: repository.listGroups() });
+    } catch (err) {
+      next(err);
+    }
+  });
+
   // Employees CRUD
   app.get('/api/employees', (req, res, next) => {
     try {

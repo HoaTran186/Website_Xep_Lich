@@ -13,6 +13,8 @@ function makeEmployeesFromSeed() {
     departmentGroup: e.departmentGroup,
     canWorkDay: true,
     canWorkNight: e.canWorkNight,
+    defaultFullNight: Boolean(e.defaultFullNight),
+    fixedOffDay: e.fixedOffDay ?? null,
     canDoDat: e.canDoDat,
     requiredOnCollegeExam: Boolean(e.requiredOnCollegeExam),
     targetDayShifts: e.targetDayShifts,
@@ -212,9 +214,10 @@ test('FR-016: auto-scheduler keeps Group 2 (GV_SAN) + CNTT + Cantin Mỹ/Uyên 1
   });
 
   const requiredNames = [
+    'Nghĩa',
     'Tú', 'Thức', 'Lộc', 'Thanh Duy', 'Kiệt', 'Hoàng Duy', 'Quý',
     'Thanh Sơn', 'Hữu Hòa', 'Trọng Duy', 'Trúc',
-    'Mỹ', 'Uyên'
+    'Mỹ', 'Uyên', 'Diệp/Thúy'
   ];
   for (const name of requiredNames) {
     const emp = employees.find((e) => e.fullName === name);
@@ -267,7 +270,53 @@ test('FR-017: KTM keeps Group 2 + Group 3 full and schedules Diệp/Thúy on all
     );
   }
 
+  // Nghĩa must work on all Sát hạch (SH ST, SH CĐ) and KTM days (1, 3, 5)
+  const nghia = employees.find((e) => e.fullName === 'Nghĩa');
+  for (const d of [1, 3, 5]) {
+    assert.equal(dayGrid[nghia.id][d].status, 'WORK', `Nghĩa must work on event day ${d}`);
+  }
+
   assert.equal(evaluation.dailyDayActiveCounts[1], 33);
   assert.equal(evaluation.stats.examDayOffCount, 0);
+  assert.equal(evaluation.stats.weekendOffCount, 0);
+});
+
+test('FR-018: auto-scheduler always keeps Đồng (defaultFullNight) on 7/7 night shifts while balancing remaining SL trực slots', () => {
+  const employees = makeEmployeesFromSeed();
+  const dong = employees.find((e) => e.fullName === 'Đồng');
+  assert.equal(dong.defaultFullNight, true);
+
+  const { updates } = generateWeeklySchedule({
+    employees,
+    options: { nightShiftTarget: 2, generateNightShifts: true }
+  });
+  const { dayGrid, nightGrid } = applyUpdatesToGrids(updates);
+  const evaluation = evaluateWeek({ employees, dayGrid, nightGrid, nightShiftTarget: 2 });
+
+  assert.equal(evaluation.employeeSummaries[dong.id].nightWorked, 7);
+  for (let d = 0; d < 7; d++) {
+    assert.equal(nightGrid[dong.id][d], true);
+  }
+  assert.deepEqual(evaluation.dailyNightCounts, [2, 2, 2, 2, 2, 2, 2]);
+});
+
+test('FR-019: auto-scheduler schedules Vân off on Sunday (day 6) and WORK Mon-Sat with 0 WEEKEND_OFF warnings', () => {
+  const employees = makeEmployeesFromSeed();
+  const van = employees.find((e) => e.fullName === 'Vân');
+  assert.equal(van.fixedOffDay, 6);
+
+  const { updates } = generateWeeklySchedule({
+    employees,
+    options: { avoidWeekendOff: true, nightShiftTarget: 2 }
+  });
+  const { dayGrid, nightGrid } = applyUpdatesToGrids(updates);
+  const evaluation = evaluateWeek({ employees, dayGrid, nightGrid, nightShiftTarget: 2 });
+
+  for (let d = 0; d <= 5; d++) {
+    assert.equal(dayGrid[van.id][d].status, 'WORK', `Vân must work day ${d}`);
+  }
+  assert.equal(dayGrid[van.id][6].status, 'OFF', 'Vân must be OFF on Sunday (day 6)');
+  assert.equal(evaluation.employeeSummaries[van.id].summaryLabel, '6');
+  assert.equal(evaluation.employeeSummaries[van.id].weekendOffDays.length, 0);
   assert.equal(evaluation.stats.weekendOffCount, 0);
 });
