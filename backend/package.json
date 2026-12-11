@@ -1,0 +1,15 @@
+{
+  "name": "website-xep-lich-backend",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch src/server.js",
+    "start": "node src/server.js",
+    "test": "node --test tests/unit/*.test.js tests/contract/*.test.js tests/integration/*.test.js"
+  },
+  "dependencies": {
+    "dejavu-fonts-ttf": "^2.37.3",
+    "express": "^5.1.0",
+    "pdfkit": "^0.21.0"
+  }
+}

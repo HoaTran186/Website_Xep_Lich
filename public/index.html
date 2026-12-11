@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Website Xếp Lịch — Spec Kit Demo</title>
+  <style>
+    :root {
+      --bg: #f6f8fb;
+      --card: #ffffff;
+      --text: #182230;
+      --muted: #5b6778;
+      --primary: #2563eb;
+      --danger: #dc2626;
+      --border: #dde3ec;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 24px;
+    }
+    .container { max-width: 920px; margin: 0 auto; display: grid; gap: 20px; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+    }
+    h1 { margin: 0 0 6px; font-size: 1.5rem; }
+    h2 { margin: 0 0 12px; font-size: 1.1rem; }
+    p.sub { margin: 0; color: var(--muted); font-size: 0.92rem; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+    label { display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; color: var(--muted); }
+    input {
+      padding: 8px 10px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 0.95rem;
+    }
+    button {
+      padding: 9px 14px;
+      border: none;
+      border-radius: 8px;
+      background: var(--primary);
+      color: #fff;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.secondary { background: #e2e8f0; color: var(--text); }
+    button.danger { background: var(--danger); }
+    .actions { display: flex; gap: 8px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
+    .alert {
+      margin-top: 12px;
+      padding: 12px;
+      border-radius: 8px;
+      font-size: 0.9rem;
+      display: none;
+    }
+    .alert.show { display: block; }
+    .alert.error { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; }
+    .alert.ok { background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; }
+    table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 0.92rem; }
+    th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--border); }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 600;
+    }
+    .badge.scheduled { background: #dbeafe; color: #1d4ed8; }
+    .badge.cancelled { background: #f1f5f9; color: #64748b; text-decoration: line-through; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="card">
+      <h1>Website Xếp Lịch — Kiểm thử Spec Kit</h1>
+      <p class="sub">Tính năng 001: Đặt lịch hẹn có phát hiện trùng lịch nửa mở [start, end), lọc lịch, hủy và gợi ý khung giờ trống.</p>
+    </div>
+
+    <div class="card">
+      <h2>1. Tạo lịch hẹn mới</h2>
+      <form id="create-form">
+        <div class="grid">
+          <label>Tiêu đề
+            <input id="title" required placeholder="Họp khách hàng A" value="Họp khách hàng A" />
+          </label>
+          <label>Người phụ trách
+            <input id="assignee" required placeholder="Lan" value="Lan" />
+          </label>
+          <label>Ngày (YYYY-MM-DD)
+            <input id="date" type="date" required value="2026-12-15" />
+          </label>
+          <label>Bắt đầu (HH:MM)
+            <input id="startClock" type="time" required value="09:00" />
+          </label>
+          <label>Kết thúc (HH:MM)
+            <input id="endClock" type="time" required value="10:00" />
+          </label>
+        </div>
+        <div class="actions">
+          <button type="submit">Đặt lịch</button>
+          <button type="button" id="suggest-btn" class="secondary">Tìm khung giờ trống (60p)</button>
+        </div>
+      </form>
+      <div id="feedback" class="alert"></div>
+    </div>
+
+    <div class="card">
+      <h2>2. Danh sách lịch hẹn</h2>
+      <div class="grid">
+        <label>Lọc người phụ trách
+          <input id="filter-assignee" placeholder="(Tất cả)" />
+        </label>
+        <label>Lọc ngày
+          <input id="filter-date" type="date" value="2026-12-15" />
+        </label>
+        <label style="flex-direction: row; align-items: center; gap: 8px; padding-top: 20px;">
+          <input id="filter-cancelled" type="checkbox" /> Hiện lịch đã hủy
+        </label>
+      </div>
+      <div class="actions">
+        <button type="button" id="refresh-btn" class="secondary">Tải lại danh sách</button>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>Tiêu đề</th>
+            <th>Phụ trách</th>
+            <th>Bắt đầu</th>
+            <th>Kết thúc</th>
+            <th>Trạng thái</th>
+            <th>Thao tác</th>
+          </tr>
+        </thead>
+        <tbody id="list-body"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+    const feedback = document.getElementById('feedback');
+    const listBody = document.getElementById('list-body');
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function showFeedback(type, message, extraNode = null) {
+      feedback.className = `alert show ${type}`;
+      feedback.textContent = message;
+      if (extraNode) {
+        feedback.appendChild(document.createTextNode(' '));
+        feedback.appendChild(extraNode);
+      }
+    }
+
+    async function loadAppointments() {
+      const params = new URLSearchParams();
+      const assignee = document.getElementById('filter-assignee').value.trim();
+      const date = document.getElementById('filter-date').value;
+      const includeCancelled = document.getElementById('filter-cancelled').checked;
+      if (assignee) params.set('assignee', assignee);
+      if (date) params.set('date', date);
+      params.set('includeCancelled', String(includeCancelled));
+
+      const res = await fetch(`/api/appointments?${params.toString()}`);
+      const data = await res.json();
+      listBody.innerHTML = '';
+      if (!data.appointments || data.appointments.length === 0) {
+        listBody.innerHTML = '<tr><td colspan="6" style="color:#64748b">Chưa có lịch hẹn nào.</td></tr>';
+        return;
+      }
+      for (const apt of data.appointments) {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td>${escapeHtml(apt.title)}</td>
+          <td>${escapeHtml(apt.assignee)}</td>
+          <td>${escapeHtml(apt.startTime)}</td>
+          <td>${escapeHtml(apt.endTime)}</td>
+          <td><span class="badge ${escapeHtml(apt.status)}">${escapeHtml(apt.status)}</span></td>
+          <td>${apt.status === 'scheduled' ? `<button class="danger" data-cancel="${escapeHtml(apt.id)}">Hủy</button>` : '—'}</td>
+        `;
+        listBody.appendChild(tr);
+      }
+    }
+
+    listBody.addEventListener('click', async (e) => {
+      const id = e.target.getAttribute('data-cancel');
+      if (!id) return;
+      const res = await fetch(`/api/appointments/${encodeURIComponent(id)}/cancel`, { method: 'POST' });
+      if (res.ok) {
+        showFeedback('ok', 'Đã hủy lịch hẹn và giải phóng khung giờ.');
+        await loadAppointments();
+      } else {
+        const data = await res.json();
+        showFeedback('error', data.error?.message || 'Không thể hủy lịch hẹn.');
+      }
+    });
+
+    document.getElementById('create-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const title = document.getElementById('title').value;
+      const assignee = document.getElementById('assignee').value;
+      const date = document.getElementById('date').value;
+      const startClock = document.getElementById('startClock').value;
+      const endClock = document.getElementById('endClock').value;
+
+      const res = await fetch('/api/appointments', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title,
+          assignee,
+          startTime: `${date}T${startClock}:00+07:00`,
+          endTime: `${date}T${endClock}:00+07:00`
+        })
+      });
+      const data = await res.json();
+      if (res.ok) {
+        showFeedback('ok', `Đã tạo lịch "${data.appointment.title}" (${data.appointment.id}).`);
+        await loadAppointments();
+      } else if (res.status === 409 && data.error?.suggestedSlot) {
+        const s = data.error.suggestedSlot;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'secondary';
+        btn.textContent = 'Áp dụng gợi ý';
+        btn.onclick = () => {
+          document.getElementById('startClock').value = s.startTime.slice(11, 16);
+          document.getElementById('endClock').value = s.endTime.slice(11, 16);
+        };
+        showFeedback(
+          'error',
+          `${data.error.message}. Gợi ý khung giờ trống gần nhất: ${s.startTime} → ${s.endTime}`,
+          btn
+        );
+      } else {
+        const details = data.error?.details?.join('; ') || data.error?.message || 'Lỗi không xác định';
+        showFeedback('error', details);
+      }
+    });
+
+    document.getElementById('suggest-btn').addEventListener('click', async () => {
+      const assignee = document.getElementById('assignee').value.trim();
+      const date = document.getElementById('date').value;
+      const res = await fetch(
+        `/api/slots/next-available?assignee=${encodeURIComponent(assignee)}&date=${encodeURIComponent(date)}&durationMinutes=60`
+      );
+      const data = await res.json();
+      if (res.ok && data.available) {
+        document.getElementById('startClock').value = data.slot.startTime.slice(11, 16);
+        document.getElementById('endClock').value = data.slot.endTime.slice(11, 16);
+        showFeedback('ok', `Gợi ý khung giờ trống: ${data.slot.startTime} → ${data.slot.endTime}`);
+      } else {
+        showFeedback('error', data.message || data.error?.message || 'Không có khung giờ trống.');
+      }
+    });
+
+    document.getElementById('refresh-btn').addEventListener('click', loadAppointments);
+    loadAppointments();
+  </script>
+</body>
+</html>

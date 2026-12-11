@@ -1,0 +1,427 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  fetchWeekRoster,
+  saveWeekCells,
+  updateWeekMeta,
+  setExamDay,
+  autoGenerateWeek,
+  copyFromWeek,
+  clearWeekShifts
+} from './api/client.js';
+import TopBar from './components/TopBar.jsx';
+import PaintToolbar from './components/PaintToolbar.jsx';
+import SummaryPanel from './components/SummaryPanel.jsx';
+import ScheduleTable from './components/ScheduleTable.jsx';
+import AutoScheduleModal from './components/AutoScheduleModal.jsx';
+import EmployeeModal from './components/EmployeeModal.jsx';
+import ConstraintModal from './components/ConstraintModal.jsx';
+
+const SAMPLE_WEEK_START = '2026-12-07';
+
+function addDaysIso(isoDate, deltaDays) {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  const yyyy = String(dt.getUTCFullYear()).padStart(4, '0');
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getUTCDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+export default function App() {
+  const [weekStart, setWeekStart] = useState(SAMPLE_WEEK_START);
+  const [roster, setRoster] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [toast, setToast] = useState(null);
+
+  const [brushMode, setBrushMode] = useState('CYCLE');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [groupFilter, setGroupFilter] = useState('ALL');
+  const [filterMode, setFilterMode] = useState('ALL');
+  const [focusedEmployeeId, setFocusedEmployeeId] = useState(null);
+
+  const [autoModalOpen, setAutoModalOpen] = useState(false);
+  const [constraintModalOpen, setConstraintModalOpen] = useState(false);
+  const [employeeModal, setEmployeeModal] = useState({ open: false, employeeId: null });
+  const [exportingPdf, setExportingPdf] = useState(false);
+
+  const showToast = useCallback((type, message) => {
+    setToast({ type, message, id: Date.now() });
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), 4000);
+    return () => clearTimeout(timer);
+  }, [toast]);
+
+  const loadWeek = useCallback(
+    async (targetDate) => {
+      setLoading(true);
+      try {
+        const data = await fetchWeekRoster(targetDate);
+        setRoster(data);
+        setWeekStart(data.weekStart);
+      } catch (err) {
+        showToast('error', `Không thể tải lịch tuần: ${err.message}`);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [showToast]
+  );
+
+  useEffect(() => {
+    loadWeek(SAMPLE_WEEK_START);
+  }, [loadWeek]);
+
+  const handleBatchCellChange = useCallback(
+    async (updates) => {
+      if (!roster) return;
+      try {
+        const updated = await saveWeekCells(roster.weekStart, updates);
+        setRoster(updated);
+      } catch (err) {
+        showToast('error', `Lỗi lưu ô lịch: ${err.message}`);
+      }
+    },
+    [roster, showToast]
+  );
+
+  const handleMetaChange = useCallback(
+    async (metaPatch) => {
+      if (!roster) return;
+      try {
+        const updated = await updateWeekMeta(roster.weekStart, metaPatch);
+        setRoster(updated);
+        if (updated.autoFilledCount > 0) {
+          showToast(
+            'ok',
+            `Đã bật ngày Sát hạch — tự động xếp làm full (+${updated.autoFilledCount} nhân viên).`
+          );
+        } else {
+          showToast('ok', 'Đã lưu cài đặt tuần.');
+        }
+      } catch (err) {
+        showToast('error', `Lỗi lưu ghi chú/nhãn ngày: ${err.message}`);
+      }
+    },
+    [roster, showToast]
+  );
+
+  const handleToggleExamDay = useCallback(
+    async (dayIndex, enabled, examType = 'FULL') => {
+      if (!roster) return;
+      const dayNames = ['Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7', 'CN'];
+      const label =
+        examType === 'COLLEGE' ? 'SH CĐ' : examType === 'KTM' ? 'KTM' : 'SH ST';
+      try {
+        const updated = await setExamDay(roster.weekStart, {
+          dayIndex,
+          enabled,
+          examType,
+          label
+        });
+        setRoster(updated);
+        if (enabled) {
+          if (examType === 'KTM') {
+            showToast(
+              'ok',
+              updated.autoFilledCount > 0
+                ? `Đã bật KTM ${dayNames[dayIndex]} — tự động full Nhóm 1, Nhóm 2, Nhóm 3 & Diệp/Thúy cả ngày trước (+${updated.autoFilledCount} ô).`
+                : `Đã bật KTM ${dayNames[dayIndex]} — toàn bộ nhân sự bắt buộc đã làm full.`
+            );
+          } else if (examType === 'COLLEGE') {
+            showToast(
+              'ok',
+              updated.autoFilledCount > 0
+                ? `Đã bật Sát hạch Cao Đẳng ${dayNames[dayIndex]} (SH CĐ) — tự động full Nhóm 2 sân, CNTT, Cantin & Diệp/Thúy cả ngày trước (+${updated.autoFilledCount} ô).`
+                : `Đã bật Sát hạch Cao Đẳng ${dayNames[dayIndex]} (SH CĐ) — toàn bộ nhân sự bắt buộc đã làm full.`
+            );
+          } else {
+            showToast(
+              'ok',
+              updated.autoFilledCount > 0
+                ? `Đã bật Sát hạch ${dayNames[dayIndex]} (SH ST) — tự động xếp làm full & Diệp/Thúy ngày trước (+${updated.autoFilledCount} ô).`
+                : `Đã bật Sát hạch ${dayNames[dayIndex]} (SH ST) — toàn bộ nhân viên đã đi làm full.`
+            );
+          }
+        } else {
+          showToast('ok', `Đã tắt ngày sự kiện ${dayNames[dayIndex]}.`);
+        }
+      } catch (err) {
+        showToast('error', `Lỗi cập nhật ngày sự kiện: ${err.message}`);
+      }
+    },
+    [roster, showToast]
+  );
+
+  const handleAutoGenerate = async (options) => {
+    if (!roster) return;
+    setBusy(true);
+    try {
+      const result = await autoGenerateWeek(roster.weekStart, options);
+      setRoster(result);
+      setAutoModalOpen(false);
+      const gs = result.generationSummary || {};
+      showToast(
+        'ok',
+        `Đã tự động đề xuất cho ${gs.dayEmployeesScheduled || 0} NV • 0 nghỉ T7/CN • Tự động xếp ${
+          gs.autoNbAssignedCount || 0
+        } ngày NB.`
+      );
+    } catch (err) {
+      showToast('error', `Không thể tự động đề xuất: ${err.message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCopyPrevWeek = async () => {
+    if (!roster) return;
+    const prevWeek = addDaysIso(roster.weekStart, -7);
+    if (
+      !window.confirm(
+        `Sao chép toàn bộ lịch từ tuần trước (${prevWeek}) đè lên tuần hiện tại (${roster.weekStart})?`
+      )
+    ) {
+      return;
+    }
+    setBusy(true);
+    try {
+      const updated = await copyFromWeek(roster.weekStart, prevWeek);
+      setRoster(updated);
+      showToast('ok', `Đã sao chép lịch từ tuần ${prevWeek}.`);
+    } catch (err) {
+      showToast('error', err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleExportPdf = async () => {
+    if (!roster) return;
+    setExportingPdf(true);
+    try {
+      const res = await fetch(`/api/weeks/${encodeURIComponent(roster.weekStart)}/export/pdf`);
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData?.error?.message || `HTTP ${res.status}`);
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `Lich_Truc_Tuan_${roster.weekStart}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      showToast('ok', `Đã tải xuống file Lich_Truc_Tuan_${roster.weekStart}.pdf`);
+    } catch (err) {
+      showToast('error', `Không thể xuất PDF: ${err.message}`);
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
+  const handleClearWeek = async () => {
+    if (!roster) return;
+    if (!window.confirm(`Xóa trắng toàn bộ ô lịch của tuần ${roster.weekStart}?`)) {
+      return;
+    }
+    setBusy(true);
+    try {
+      const updated = await clearWeekShifts(roster.weekStart);
+      setRoster(updated);
+      showToast('ok', 'Đã xóa trắng ô lịch tuần này.');
+    } catch (err) {
+      showToast('error', err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleFocusEmployee = (empId) => {
+    setFocusedEmployeeId(empId);
+    const el = document.getElementById(`emp-row-${empId}`);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+    setTimeout(() => {
+      setFocusedEmployeeId((cur) => (cur === empId ? null : cur));
+    }, 2400);
+  };
+
+  const { filteredDayEmployees, filteredNightEmployees, nbEligibleCount } = useMemo(() => {
+    if (!roster) {
+      return { filteredDayEmployees: [], filteredNightEmployees: [], nbEligibleCount: 0 };
+    }
+    const q = searchQuery.trim().toLowerCase();
+    const summaries = roster.evaluation?.employeeSummaries || {};
+
+    const matchEmployee = (emp) => {
+      if (groupFilter !== 'ALL' && (emp.departmentGroup || 'NV_VAN_PHONG') !== groupFilter) {
+        return false;
+      }
+      if (
+        q &&
+        !emp.fullName.toLowerCase().includes(q) &&
+        !emp.shortName.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      const sum = summaries[emp.id];
+      if (!sum) return true;
+      if (filterMode === 'WARNINGS') {
+        return sum.warnings.some((w) => w !== 'FULL_WEEK_OVERTIME');
+      }
+      if (filterMode === 'HAS_NB') {
+        return sum.openingNb !== 0 || sum.earnedNb > 0 || sum.usedNb > 0;
+      }
+      if (filterMode === 'HAS_LEAVE') {
+        return (sum.annualLeaveUsedTotal || 0) > 0;
+      }
+      if (filterMode === 'LEAVE_EXCEEDED') {
+        return Boolean(sum.isLeaveExceeded);
+      }
+      if (filterMode === 'FULL_WEEK') {
+        return sum.isFullWeek;
+      }
+      return true;
+    };
+
+    const dayList = roster.employees.filter((e) => e.canWorkDay && matchEmployee(e));
+    const nightList = roster.employees.filter((e) => e.canWorkNight && matchEmployee(e));
+    const nbCount = roster.employees.filter(
+      (e) => e.targetDayShifts === 6 && (summaries[e.id]?.openingNb ?? 0) >= 1
+    ).length;
+
+    return {
+      filteredDayEmployees: dayList,
+      filteredNightEmployees: nightList,
+      nbEligibleCount: nbCount
+    };
+  }, [roster, searchQuery, groupFilter, filterMode]);
+
+  return (
+    <div className="app-shell">
+      <TopBar
+        weekStart={weekStart}
+        dates={roster?.dates}
+        employeeCount={roster?.employees?.length || 0}
+        constraintCount={roster?.constraints?.length || 0}
+        pairConflictCount={roster?.evaluation?.stats?.pairConflictCount || 0}
+        loading={loading || busy}
+        onPrevWeek={() => loadWeek(addDaysIso(weekStart, -7))}
+        onNextWeek={() => loadWeek(addDaysIso(weekStart, 7))}
+        onPickDate={(d) => loadWeek(d)}
+        onJumpSampleWeek={() => loadWeek(SAMPLE_WEEK_START)}
+        onOpenAutoModal={() => setAutoModalOpen(true)}
+        onCopyPrevWeek={handleCopyPrevWeek}
+        onOpenEmployees={() => setEmployeeModal({ open: true, employeeId: null })}
+        onOpenConstraints={() => setConstraintModalOpen(true)}
+        onExportPdf={handleExportPdf}
+        exportingPdf={exportingPdf}
+        onClearWeek={handleClearWeek}
+      />
+
+      {toast && (
+        <div className={`toast toast-${toast.type} no-print`}>
+          {toast.message}
+        </div>
+      )}
+
+      <main className="main-container">
+        <SummaryPanel
+          evaluation={roster?.evaluation}
+          employees={roster?.employees || []}
+          onFocusEmployee={handleFocusEmployee}
+        />
+
+        <PaintToolbar
+          brushMode={brushMode}
+          onSelectBrush={setBrushMode}
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          groupFilter={groupFilter}
+          onGroupFilterChange={setGroupFilter}
+          filterMode={filterMode}
+          onFilterModeChange={setFilterMode}
+        />
+
+        {roster && !roster.exists && (
+          <div className="empty-week-banner no-print">
+            <span>
+              Tuần <strong>{roster.weekStart}</strong> chưa có dữ liệu xếp lịch.
+              {nbEligibleCount > 0 && (
+                <>
+                  {' '}
+                  Hiện có <strong>{nbEligibleCount} nhân viên</strong> đang có quỹ Nghỉ bù (NB) tích từ tuần trước.
+                </>
+              )}
+            </span>
+            <div className="banner-actions">
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => setAutoModalOpen(true)}
+              >
+                Tự động đề xuất ngay
+              </button>
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                onClick={handleCopyPrevWeek}
+              >
+                Sao chép tuần trước
+              </button>
+            </div>
+          </div>
+        )}
+
+        {loading && !roster ? (
+          <div className="loading-card">Đang tải bảng lịch tuần...</div>
+        ) : (
+          <ScheduleTable
+            roster={roster}
+            filteredDayEmployees={filteredDayEmployees}
+            filteredNightEmployees={filteredNightEmployees}
+            brushMode={brushMode}
+            focusedEmployeeId={focusedEmployeeId}
+            onBatchCellChange={handleBatchCellChange}
+            onMetaChange={handleMetaChange}
+            onToggleExamDay={handleToggleExamDay}
+            onEditEmployee={(empId) => setEmployeeModal({ open: true, employeeId: empId })}
+            onBlockedAction={(msg) => showToast('error', msg)}
+          />
+        )}
+      </main>
+
+      <AutoScheduleModal
+        open={autoModalOpen}
+        onClose={() => setAutoModalOpen(false)}
+        onConfirm={handleAutoGenerate}
+        defaultNightTarget={roster?.meta?.nightShiftTarget ?? 2}
+        nbEligibleCount={nbEligibleCount}
+        constraints={roster?.constraints || []}
+        initialExamDayTypes={roster?.meta?.examDayTypes || {}}
+        busy={busy}
+      />
+
+      <ConstraintModal
+        open={constraintModalOpen}
+        employees={roster?.employees || []}
+        onClose={() => setConstraintModalOpen(false)}
+        onChanged={() => loadWeek(weekStart)}
+      />
+
+      <EmployeeModal
+        open={employeeModal.open}
+        initialEmployeeId={employeeModal.employeeId}
+        onClose={() => setEmployeeModal({ open: false, employeeId: null })}
+        onChanged={() => loadWeek(weekStart)}
+      />
+    </div>
+  );
+}

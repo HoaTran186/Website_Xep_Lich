@@ -1,0 +1,18 @@
+{
+  "name": "website-xep-lich",
+  "version": "1.0.0",
+  "description": "Hệ thống Xếp Lịch Trực Tuần Nhân Viên (Node.js + ReactJS + SQLite)",
+  "type": "module",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "install:all": "npm --prefix backend install && npm --prefix frontend install",
+    "dev:backend": "npm --prefix backend run dev",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "build": "npm --prefix frontend run build",
+    "start": "node backend/src/server.js",
+    "test": "node --test backend/tests/unit/*.test.js backend/tests/contract/*.test.js backend/tests/integration/*.test.js",
+    "test:001": "node --test tests/unit/*.test.js tests/contract/*.test.js tests/integration/*.test.js"
+  }
+}

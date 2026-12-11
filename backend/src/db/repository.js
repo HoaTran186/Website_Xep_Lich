@@ -1,0 +1,1059 @@
+import { ValidationError, NotFoundError, ConflictError } from '../domain/errors.js';
+import {
+  normalizeWeekStart,
+  addWeeks,
+  addDays,
+  getWeekDates,
+  validateDayIndex,
+  VALID_EXAM_TYPES,
+  getDayExamType,
+  isExamDayLabel,
+  getExamDayTypesFromLabels,
+  getExamDaysFromLabels,
+  getEmployeeEventRequirementOnDay
+} from '../domain/week-utils.js';
+import { evaluateWeek } from '../domain/evaluator.js';
+import { generateWeeklySchedule } from '../domain/auto-scheduler.js';
+import { DEPARTMENT_GROUPS, VALID_DEPARTMENT_GROUPS } from './seed-data.js';
+
+const GROUP_ALLOWS_DAT = new Map(DEPARTMENT_GROUPS.map((g) => [g.code, g.allowsDat]));
+
+const VALID_DAY_STATUSES = new Set(['WORK', 'DAT', 'OFF', 'NB', 'LEAVE']);
+const VALID_NIGHT_STATUSES = new Set(['NIGHT', 'NONE']);
+
+function mapEmployeeRow(row) {
+  return {
+    id: Number(row.id),
+    fullName: row.full_name,
+    shortName: row.short_name,
+    displayOrder: Number(row.display_order),
+    departmentGroup: row.department_group || 'NV_VAN_PHONG',
+    canWorkDay: Boolean(row.can_work_day),
+    canWorkNight: Boolean(row.can_work_night),
+    canDoDat: Boolean(row.can_do_dat),
+    targetDayShifts: Number(row.target_day_shifts),
+    initialNbBalance: Number(row.initial_nb_balance),
+    annualLeaveQuota: Number(row.annual_leave_quota ?? 13),
+    initialLeaveUsed: Number(row.initial_leave_used ?? 0),
+    requiredOnCollegeExam:
+      row.department_group === 'GV_SAN' || Boolean(row.required_on_college_exam),
+    active: Boolean(row.active),
+    createdAt: row.created_at
+  };
+}
+
+function parseDayLabels(jsonStr) {
+  try {
+    const parsed = JSON.parse(jsonStr || '{}');
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export class ScheduleRepository {
+  constructor(db) {
+    this.db = db;
+  }
+
+  listEmployees({ includeInactive = false } = {}) {
+    const sql = includeInactive
+      ? 'SELECT * FROM employees ORDER BY display_order ASC, id ASC'
+      : 'SELECT * FROM employees WHERE active = 1 ORDER BY display_order ASC, id ASC';
+    return this.db.prepare(sql).all().map(mapEmployeeRow);
+  }
+
+  getEmployeeById(id) {
+    const numId = Number(id);
+    if (!Number.isInteger(numId) || numId <= 0) {
+      throw new ValidationError('Invalid employee id', ['id must be a positive integer']);
+    }
+    const row = this.db.prepare('SELECT * FROM employees WHERE id = ?').get(numId);
+    if (!row) {
+      throw new NotFoundError(`Employee #${numId} not found`);
+    }
+    return mapEmployeeRow(row);
+  }
+
+  createEmployee(input = {}) {
+    const errors = [];
+    const fullName = typeof input.fullName === 'string' ? input.fullName.trim() : '';
+    if (fullName.length < 1 || fullName.length > 100) {
+      errors.push('fullName must be a non-empty string (1–100 characters)');
+    }
+
+    const shortNameRaw =
+      typeof input.shortName === 'string' && input.shortName.trim().length > 0
+        ? input.shortName.trim()
+        : fullName;
+    if (shortNameRaw.length < 1 || shortNameRaw.length > 40) {
+      errors.push('shortName must be 1–40 characters');
+    }
+
+    const targetDayShifts =
+      input.targetDayShifts === undefined ? 6 : Number(input.targetDayShifts);
+    if (!Number.isInteger(targetDayShifts) || targetDayShifts < 0 || targetDayShifts > 7) {
+      errors.push('targetDayShifts must be an integer between 0 and 7');
+    }
+
+    const initialNbBalance =
+      input.initialNbBalance === undefined ? 0 : Number(input.initialNbBalance);
+    if (!Number.isInteger(initialNbBalance) || initialNbBalance < -30 || initialNbBalance > 60) {
+      errors.push('initialNbBalance must be an integer between -30 and 60');
+    }
+
+    const annualLeaveQuota =
+      input.annualLeaveQuota === undefined ? 13 : Number(input.annualLeaveQuota);
+    if (!Number.isInteger(annualLeaveQuota) || annualLeaveQuota < 0 || annualLeaveQuota > 60) {
+      errors.push('annualLeaveQuota must be an integer between 0 and 60');
+    }
+
+    const initialLeaveUsed =
+      input.initialLeaveUsed === undefined ? 0 : Number(input.initialLeaveUsed);
+    if (!Number.isInteger(initialLeaveUsed) || initialLeaveUsed < 0 || initialLeaveUsed > 60) {
+      errors.push('initialLeaveUsed must be an integer between 0 and 60');
+    }
+
+    const departmentGroup =
+      input.departmentGroup || (input.canDoDat ? 'GV_DAT' : 'NV_VAN_PHONG');
+    if (!VALID_DEPARTMENT_GROUPS.has(departmentGroup)) {
+      errors.push('departmentGroup must be one of GV_DAT, GV_SAN, NV_VAN_PHONG, NV_HO_TRO');
+    }
+
+    let displayOrder;
+    if (input.displayOrder !== undefined && input.displayOrder !== null && input.displayOrder !== '') {
+      displayOrder = Number(input.displayOrder);
+      if (!Number.isInteger(displayOrder) || displayOrder < 0) {
+        errors.push('displayOrder must be a non-negative integer');
+      }
+    } else {
+      const maxRow = this.db.prepare('SELECT COALESCE(MAX(display_order), 0) AS max_ord FROM employees').get();
+      displayOrder = Number(maxRow.max_ord) + 1;
+    }
+
+    if (errors.length > 0) {
+      throw new ValidationError('Invalid employee input', errors);
+    }
+
+    const canWorkDay = input.canWorkDay === undefined ? 1 : input.canWorkDay ? 1 : 0;
+    const canWorkNight = input.canWorkNight ? 1 : 0;
+    const groupAllowsDat = GROUP_ALLOWS_DAT.get(departmentGroup) ?? false;
+    const canDoDat = groupAllowsDat ? (input.canDoDat === undefined ? 1 : input.canDoDat ? 1 : 0) : 0;
+    const requiredOnCollegeExam =
+      departmentGroup === 'GV_SAN' ? 1 : input.requiredOnCollegeExam ? 1 : 0;
+    const now = new Date().toISOString();
+
+    const res = this.db
+      .prepare(
+        `INSERT INTO employees
+         (full_name, short_name, display_order, department_group, can_work_day, can_work_night, can_do_dat, target_day_shifts, initial_nb_balance, annual_leave_quota, initial_leave_used, required_on_college_exam, active, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`
+      )
+      .run(
+        fullName,
+        shortNameRaw,
+        displayOrder,
+        departmentGroup,
+        canWorkDay,
+        canWorkNight,
+        canDoDat,
+        targetDayShifts,
+        initialNbBalance,
+        annualLeaveQuota,
+        initialLeaveUsed,
+        requiredOnCollegeExam,
+        now
+      );
+
+    return this.getEmployeeById(Number(res.lastInsertRowid));
+  }
+
+  updateEmployee(id, input = {}) {
+    const existing = this.getEmployeeById(id);
+    const errors = [];
+
+    const fullName =
+      input.fullName !== undefined
+        ? typeof input.fullName === 'string'
+          ? input.fullName.trim()
+          : ''
+        : existing.fullName;
+    if (fullName.length < 1 || fullName.length > 100) {
+      errors.push('fullName must be a non-empty string (1–100 characters)');
+    }
+
+    const shortName =
+      input.shortName !== undefined
+        ? typeof input.shortName === 'string'
+          ? input.shortName.trim()
+          : ''
+        : existing.shortName;
+    if (shortName.length < 1 || shortName.length > 40) {
+      errors.push('shortName must be a non-empty string (1–40 characters)');
+    }
+
+    const displayOrder =
+      input.displayOrder !== undefined ? Number(input.displayOrder) : existing.displayOrder;
+    if (!Number.isInteger(displayOrder) || displayOrder < 0) {
+      errors.push('displayOrder must be a non-negative integer');
+    }
+
+    const targetDayShifts =
+      input.targetDayShifts !== undefined
+        ? Number(input.targetDayShifts)
+        : existing.targetDayShifts;
+    if (!Number.isInteger(targetDayShifts) || targetDayShifts < 0 || targetDayShifts > 7) {
+      errors.push('targetDayShifts must be an integer between 0 and 7');
+    }
+
+    const initialNbBalance =
+      input.initialNbBalance !== undefined
+        ? Number(input.initialNbBalance)
+        : existing.initialNbBalance;
+    if (!Number.isInteger(initialNbBalance) || initialNbBalance < -30 || initialNbBalance > 60) {
+      errors.push('initialNbBalance must be an integer between -30 and 60');
+    }
+
+    const annualLeaveQuota =
+      input.annualLeaveQuota !== undefined
+        ? Number(input.annualLeaveQuota)
+        : existing.annualLeaveQuota;
+    if (!Number.isInteger(annualLeaveQuota) || annualLeaveQuota < 0 || annualLeaveQuota > 60) {
+      errors.push('annualLeaveQuota must be an integer between 0 and 60');
+    }
+
+    const initialLeaveUsed =
+      input.initialLeaveUsed !== undefined
+        ? Number(input.initialLeaveUsed)
+        : existing.initialLeaveUsed;
+    if (!Number.isInteger(initialLeaveUsed) || initialLeaveUsed < 0 || initialLeaveUsed > 60) {
+      errors.push('initialLeaveUsed must be an integer between 0 and 60');
+    }
+
+    const departmentGroup =
+      input.departmentGroup !== undefined ? input.departmentGroup : existing.departmentGroup;
+    if (!VALID_DEPARTMENT_GROUPS.has(departmentGroup)) {
+      errors.push('departmentGroup must be one of GV_DAT, GV_SAN, NV_VAN_PHONG, NV_HO_TRO');
+    }
+
+    if (errors.length > 0) {
+      throw new ValidationError('Invalid employee update', errors);
+    }
+
+    const canWorkDay =
+      input.canWorkDay !== undefined ? (input.canWorkDay ? 1 : 0) : existing.canWorkDay ? 1 : 0;
+    const canWorkNight =
+      input.canWorkNight !== undefined
+        ? input.canWorkNight
+          ? 1
+          : 0
+        : existing.canWorkNight
+          ? 1
+          : 0;
+    const groupAllowsDat = GROUP_ALLOWS_DAT.get(departmentGroup) ?? false;
+    const canDoDat = !groupAllowsDat
+      ? 0
+      : input.canDoDat !== undefined
+        ? input.canDoDat
+          ? 1
+          : 0
+        : input.departmentGroup !== undefined
+          ? 1
+          : existing.canDoDat
+            ? 1
+            : 0;
+    const requiredOnCollegeExam =
+      departmentGroup === 'GV_SAN'
+        ? 1
+        : input.requiredOnCollegeExam !== undefined
+          ? input.requiredOnCollegeExam
+            ? 1
+            : 0
+          : existing.requiredOnCollegeExam
+            ? 1
+            : 0;
+    const active =
+      input.active !== undefined ? (input.active ? 1 : 0) : existing.active ? 1 : 0;
+
+    this.db
+      .prepare(
+        `UPDATE employees
+         SET full_name = ?, short_name = ?, display_order = ?, department_group = ?, can_work_day = ?,
+             can_work_night = ?, can_do_dat = ?, target_day_shifts = ?, initial_nb_balance = ?,
+             annual_leave_quota = ?, initial_leave_used = ?, required_on_college_exam = ?, active = ?
+         WHERE id = ?`
+      )
+      .run(
+        fullName,
+        shortName,
+        displayOrder,
+        departmentGroup,
+        canWorkDay,
+        canWorkNight,
+        canDoDat,
+        targetDayShifts,
+        initialNbBalance,
+        annualLeaveQuota,
+        initialLeaveUsed,
+        requiredOnCollegeExam,
+        active,
+        existing.id
+      );
+
+    return this.getEmployeeById(existing.id);
+  }
+
+  deleteEmployee(id, { hard = false } = {}) {
+    const existing = this.getEmployeeById(id);
+    if (hard) {
+      this.db.prepare('DELETE FROM employees WHERE id = ?').run(existing.id);
+      return { deleted: true, hard: true, id: existing.id };
+    }
+    this.db.prepare('UPDATE employees SET active = 0 WHERE id = ?').run(existing.id);
+    return { deleted: true, hard: false, id: existing.id };
+  }
+
+  listConstraints({ includeInactive = false } = {}) {
+    const whereClause = includeInactive ? '' : 'WHERE c.active = 1';
+    const rows = this.db
+      .prepare(
+        `SELECT
+           c.id,
+           c.employee_a_id,
+           c.employee_b_id,
+           c.rule_type,
+           c.note,
+           c.active,
+           c.created_at,
+           ea.full_name AS employee_a_name,
+           eb.full_name AS employee_b_name
+         FROM off_day_constraints c
+         JOIN employees ea ON ea.id = c.employee_a_id
+         JOIN employees eb ON eb.id = c.employee_b_id
+         ${whereClause}
+         ORDER BY c.id ASC`
+      )
+      .all();
+
+    return rows.map((r) => ({
+      id: Number(r.id),
+      employeeAId: Number(r.employee_a_id),
+      employeeBId: Number(r.employee_b_id),
+      employeeAName: r.employee_a_name,
+      employeeBName: r.employee_b_name,
+      ruleType: r.rule_type,
+      note: r.note || '',
+      active: Boolean(r.active),
+      createdAt: r.created_at
+    }));
+  }
+
+  getConstraintById(id) {
+    const numId = Number(id);
+    if (!Number.isInteger(numId) || numId <= 0) {
+      throw new ValidationError('Invalid constraint id', ['id must be a positive integer']);
+    }
+    const r = this.db
+      .prepare(
+        `SELECT
+           c.id, c.employee_a_id, c.employee_b_id, c.rule_type, c.note, c.active, c.created_at,
+           ea.full_name AS employee_a_name, eb.full_name AS employee_b_name
+         FROM off_day_constraints c
+         JOIN employees ea ON ea.id = c.employee_a_id
+         JOIN employees eb ON eb.id = c.employee_b_id
+         WHERE c.id = ?`
+      )
+      .get(numId);
+    if (!r) {
+      throw new NotFoundError(`Constraint #${numId} not found`);
+    }
+    return {
+      id: Number(r.id),
+      employeeAId: Number(r.employee_a_id),
+      employeeBId: Number(r.employee_b_id),
+      employeeAName: r.employee_a_name,
+      employeeBName: r.employee_b_name,
+      ruleType: r.rule_type,
+      note: r.note || '',
+      active: Boolean(r.active),
+      createdAt: r.created_at
+    };
+  }
+
+  createConstraint(input = {}) {
+    const aRaw = Number(input.employeeAId);
+    const bRaw = Number(input.employeeBId);
+    if (!Number.isInteger(aRaw) || aRaw <= 0 || !Number.isInteger(bRaw) || bRaw <= 0) {
+      throw new ValidationError('Invalid employee pair', [
+        'employeeAId and employeeBId must be valid employee IDs'
+      ]);
+    }
+    if (aRaw === bRaw) {
+      throw new ValidationError('Invalid employee pair', [
+        'Hai nhân viên trong ràng buộc không được trùng nhau'
+      ]);
+    }
+
+    const empA = this.getEmployeeById(aRaw);
+    const empB = this.getEmployeeById(bRaw);
+    const minId = Math.min(empA.id, empB.id);
+    const maxId = Math.max(empA.id, empB.id);
+
+    const existing = this.db
+      .prepare(
+        `SELECT id FROM off_day_constraints
+         WHERE employee_a_id = ? AND employee_b_id = ? AND rule_type = 'NO_SAME_DAY_OFF'`
+      )
+      .get(minId, maxId);
+    if (existing) {
+      throw new ConflictError(
+        `Ràng buộc giữa ${empA.fullName} và ${empB.fullName} đã tồn tại`
+      );
+    }
+
+    const note = typeof input.note === 'string' ? input.note.trim().slice(0, 200) : '';
+    const res = this.db
+      .prepare(
+        `INSERT INTO off_day_constraints
+         (employee_a_id, employee_b_id, rule_type, note, active, created_at)
+         VALUES (?, ?, 'NO_SAME_DAY_OFF', ?, 1, ?)`
+      )
+      .run(minId, maxId, note, new Date().toISOString());
+
+    return this.getConstraintById(Number(res.lastInsertRowid));
+  }
+
+  updateConstraint(id, input = {}) {
+    const existing = this.getConstraintById(id);
+    const note =
+      input.note !== undefined
+        ? typeof input.note === 'string'
+          ? input.note.trim().slice(0, 200)
+          : ''
+        : existing.note;
+    const active =
+      input.active !== undefined ? (input.active ? 1 : 0) : existing.active ? 1 : 0;
+
+    this.db
+      .prepare('UPDATE off_day_constraints SET note = ?, active = ? WHERE id = ?')
+      .run(note, active, existing.id);
+
+    return this.getConstraintById(existing.id);
+  }
+
+  deleteConstraint(id) {
+    const existing = this.getConstraintById(id);
+    this.db.prepare('DELETE FROM off_day_constraints WHERE id = ?').run(existing.id);
+    return { deleted: true, id: existing.id };
+  }
+
+  listWeeks() {
+    return this.db
+      .prepare('SELECT week_start FROM weeks ORDER BY week_start DESC')
+      .all()
+      .map((r) => r.week_start);
+  }
+
+  ensureWeek(rawWeekStart) {
+    const weekStart = normalizeWeekStart(rawWeekStart);
+    const existing = this.db
+      .prepare('SELECT * FROM weeks WHERE week_start = ?')
+      .get(weekStart);
+    if (!existing) {
+      this.db
+        .prepare(
+          `INSERT INTO weeks (week_start, day_labels_json, night_shift_target, notes, updated_at)
+           VALUES (?, '{}', 2, '', ?)`
+        )
+        .run(weekStart, new Date().toISOString());
+    }
+    return weekStart;
+  }
+
+  computeOpeningNbBalances(weekStart, employees) {
+    const rows = this.db
+      .prepare(
+        `SELECT
+           employee_id,
+           week_start,
+           SUM(CASE WHEN status IN ('WORK', 'DAT') THEN 1 ELSE 0 END) AS day_worked,
+           SUM(CASE WHEN status = 'NB' THEN 1 ELSE 0 END) AS nb_used
+         FROM shift_assignments
+         WHERE shift_type = 'DAY' AND week_start < ?
+         GROUP BY employee_id, week_start`
+      )
+      .all(weekStart);
+
+    const deltaByEmp = new Map();
+    for (const r of rows) {
+      const empId = Number(r.employee_id);
+      const earned = Number(r.day_worked) === 7 ? 1 : 0;
+      const used = Number(r.nb_used);
+      deltaByEmp.set(empId, (deltaByEmp.get(empId) || 0) + (earned - used));
+    }
+
+    const opening = {};
+    for (const emp of employees) {
+      opening[emp.id] = emp.initialNbBalance + (deltaByEmp.get(emp.id) || 0);
+    }
+    return opening;
+  }
+
+  computeAnnualLeaveOtherWeeks(weekStart, year) {
+    const minWeekStart = `${year - 1}-12-25`;
+    const maxWeekStart = `${year}-12-31`;
+    const rows = this.db
+      .prepare(
+        `SELECT employee_id, week_start, day_index
+         FROM shift_assignments
+         WHERE shift_type = 'DAY'
+           AND status = 'LEAVE'
+           AND week_start >= ?
+           AND week_start <= ?
+           AND week_start != ?`
+      )
+      .all(minWeekStart, maxWeekStart, weekStart);
+
+    const counts = {};
+    for (const r of rows) {
+      const exactDate = addDays(r.week_start, Number(r.day_index));
+      if (Number(exactDate.slice(0, 4)) === year) {
+        const empId = Number(r.employee_id);
+        counts[empId] = (counts[empId] || 0) + 1;
+      }
+    }
+    return counts;
+  }
+
+  _loadGridsForWeek(weekStart) {
+    const rows = this.db
+      .prepare(
+        `SELECT employee_id, day_index, shift_type, status, custom_label
+         FROM shift_assignments
+         WHERE week_start = ?`
+      )
+      .all(weekStart);
+
+    const dayGrid = {};
+    const nightGrid = {};
+    const referencedEmpIds = new Set();
+
+    for (const r of rows) {
+      const empId = Number(r.employee_id);
+      const day = Number(r.day_index);
+      referencedEmpIds.add(empId);
+
+      if (r.shift_type === 'DAY') {
+        if (!dayGrid[empId]) dayGrid[empId] = {};
+        dayGrid[empId][day] = {
+          status: r.status,
+          customLabel: r.custom_label ?? null
+        };
+      } else if (r.shift_type === 'NIGHT' && r.status === 'NIGHT') {
+        if (!nightGrid[empId]) nightGrid[empId] = {};
+        nightGrid[empId][day] = true;
+      }
+    }
+
+    return { dayGrid, nightGrid, referencedEmpIds };
+  }
+
+  getWeekRoster(rawWeekStart) {
+    const weekStart = normalizeWeekStart(rawWeekStart);
+    const weekRow = this.db
+      .prepare('SELECT * FROM weeks WHERE week_start = ?')
+      .get(weekStart);
+
+    const meta = weekRow
+      ? {
+          dayLabels: parseDayLabels(weekRow.day_labels_json),
+          nightShiftTarget: Number(weekRow.night_shift_target),
+          notes: weekRow.notes || ''
+        }
+      : {
+          dayLabels: {},
+          nightShiftTarget: 2,
+          notes: ''
+        };
+
+    const { dayGrid, nightGrid, referencedEmpIds } = this._loadGridsForWeek(weekStart);
+
+    // Show all active employees, plus any inactive employees who have saved assignments in this historical week
+    const allEmployees = this.listEmployees({ includeInactive: true });
+    const employees = allEmployees.filter(
+      (e) => e.active || referencedEmpIds.has(e.id)
+    );
+
+    const dates = getWeekDates(weekStart);
+    const leaveYear = Number(weekStart.slice(0, 4));
+    const examDayTypes = getExamDayTypesFromLabels(meta.dayLabels);
+    const examDays = getExamDaysFromLabels(meta.dayLabels);
+    const openingNbByEmployee = this.computeOpeningNbBalances(weekStart, employees);
+    const annualLeaveOtherWeeksByEmployee = this.computeAnnualLeaveOtherWeeks(weekStart, leaveYear);
+    const constraints = this.listConstraints({ includeInactive: false });
+    const evaluation = evaluateWeek({
+      employees,
+      dayGrid,
+      nightGrid,
+      openingNbByEmployee,
+      nightShiftTarget: meta.nightShiftTarget,
+      constraints,
+      annualLeaveOtherWeeksByEmployee,
+      leaveYear,
+      weekDates: dates,
+      examDays,
+      examDayTypes
+    });
+
+    return {
+      weekStart,
+      dates,
+      exists: Boolean(weekRow),
+      meta: {
+        ...meta,
+        examDays,
+        examDayTypes
+      },
+      groups: DEPARTMENT_GROUPS,
+      employees,
+      constraints,
+      dayGrid,
+      nightGrid,
+      evaluation
+    };
+  }
+
+  updateWeekMeta(rawWeekStart, input = {}) {
+    const weekStart = this.ensureWeek(rawWeekStart);
+    const current = this.db
+      .prepare('SELECT * FROM weeks WHERE week_start = ?')
+      .get(weekStart);
+
+    const errors = [];
+    let dayLabels = parseDayLabels(current.day_labels_json);
+    if (input.dayLabels !== undefined) {
+      if (input.dayLabels === null || typeof input.dayLabels !== 'object' || Array.isArray(input.dayLabels)) {
+        errors.push('dayLabels must be an object mapping dayIndex "0".."6" to string');
+      } else {
+        const cleaned = {};
+        for (const [k, v] of Object.entries(input.dayLabels)) {
+          const idx = Number(k);
+          if (!Number.isInteger(idx) || idx < 0 || idx > 6) {
+            errors.push(`Invalid dayLabels key '${k}'`);
+            continue;
+          }
+          const text = typeof v === 'string' ? v.trim() : '';
+          if (text.length > 30) {
+            errors.push(`dayLabels['${k}'] must be <= 30 characters`);
+          } else if (text.length > 0) {
+            cleaned[String(idx)] = text;
+          }
+        }
+        dayLabels = cleaned;
+      }
+    }
+
+    const nightShiftTarget =
+      input.nightShiftTarget !== undefined
+        ? Number(input.nightShiftTarget)
+        : Number(current.night_shift_target);
+    if (!Number.isInteger(nightShiftTarget) || nightShiftTarget < 0 || nightShiftTarget > 20) {
+      errors.push('nightShiftTarget must be an integer between 0 and 20');
+    }
+
+    const notes =
+      input.notes !== undefined
+        ? typeof input.notes === 'string'
+          ? input.notes
+          : String(input.notes)
+        : current.notes || '';
+    if (notes.length > 2000) {
+      errors.push('notes must be <= 2000 characters');
+    }
+
+    if (errors.length > 0) {
+      throw new ValidationError('Invalid week metadata', errors);
+    }
+
+    const prevDayLabels = parseDayLabels(current.day_labels_json);
+    const prevExamTypes = getExamDayTypesFromLabels(prevDayLabels);
+
+    this.db
+      .prepare(
+        `UPDATE weeks
+         SET day_labels_json = ?, night_shift_target = ?, notes = ?, updated_at = ?
+         WHERE week_start = ?`
+      )
+      .run(JSON.stringify(dayLabels), nightShiftTarget, notes, new Date().toISOString(), weekStart);
+
+    // If any day was newly marked as Sát hạch (FULL or COLLEGE), auto-fill the required staff!
+    const nextExamTypes = getExamDayTypesFromLabels(dayLabels);
+    let autoFilledCount = 0;
+    if (input.autoFillExamDays !== false) {
+      for (const [dayKey, examType] of Object.entries(nextExamTypes)) {
+        if (prevExamTypes[dayKey] !== examType) {
+          autoFilledCount += this._fillWorkForExamDay(weekStart, Number(dayKey), examType);
+        }
+      }
+    }
+
+    const roster = this.getWeekRoster(weekStart);
+    return autoFilledCount > 0 ? { ...roster, autoFilledCount } : roster;
+  }
+
+  _fillWorkForExamDay(weekStart, dayIndex, examType = 'FULL') {
+    const activeEmployees = this.listEmployees({ includeInactive: false }).filter(
+      (e) => e.canWorkDay
+    );
+    const { dayGrid } = this._loadGridsForWeek(weekStart);
+    const singleDayMap = { [String(dayIndex)]: examType };
+
+    // Check dayIndex AND dayIndex - 1 (for Diệp/Thúy prep day immediately preceding the event)
+    const daysToCheck = dayIndex > 0 ? [dayIndex - 1, dayIndex] : [dayIndex];
+    const updates = [];
+
+    for (const d of daysToCheck) {
+      for (const emp of activeEmployees) {
+        const req = getEmployeeEventRequirementOnDay(emp, d, singleDayMap);
+        if (!req) continue;
+        const cur = dayGrid[emp.id]?.[d];
+        if (cur && (cur.status === 'WORK' || cur.status === 'DAT' || cur.status === 'LEAVE')) {
+          continue;
+        }
+        updates.push({
+          employeeId: emp.id,
+          dayIndex: d,
+          shiftType: 'DAY',
+          status: 'WORK',
+          customLabel: cur?.customLabel ?? null
+        });
+      }
+    }
+
+    if (updates.length > 0) {
+      this.batchUpsertCells(weekStart, updates);
+    }
+    return updates.length;
+  }
+
+  setExamDay(rawWeekStart, { dayIndex, enabled = true, examType = null, label = null } = {}) {
+    const validDay = validateDayIndex(Number(dayIndex));
+    const weekStart = this.ensureWeek(rawWeekStart);
+    const current = this.db
+      .prepare('SELECT day_labels_json FROM weeks WHERE week_start = ?')
+      .get(weekStart);
+    const nextLabels = parseDayLabels(current.day_labels_json);
+
+    let autoFilledCount = 0;
+    let resolvedType = null;
+    if (enabled) {
+      resolvedType = VALID_EXAM_TYPES.has(examType)
+        ? examType
+        : getDayExamType(label) || 'FULL';
+      const defaultLabel =
+        resolvedType === 'COLLEGE' ? 'SH CĐ' : resolvedType === 'KTM' ? 'KTM' : 'SH ST';
+      const cleanLabel =
+        typeof label === 'string' && label.trim().length > 0
+          ? label.trim().slice(0, 30)
+          : defaultLabel;
+      nextLabels[String(validDay)] =
+        getDayExamType(cleanLabel) === resolvedType ? cleanLabel : defaultLabel;
+
+      this.db
+        .prepare('UPDATE weeks SET day_labels_json = ?, updated_at = ? WHERE week_start = ?')
+        .run(JSON.stringify(nextLabels), new Date().toISOString(), weekStart);
+      autoFilledCount = this._fillWorkForExamDay(weekStart, validDay, resolvedType);
+    } else {
+      if (isExamDayLabel(nextLabels[String(validDay)])) {
+        delete nextLabels[String(validDay)];
+      }
+      this.db
+        .prepare('UPDATE weeks SET day_labels_json = ?, updated_at = ? WHERE week_start = ?')
+        .run(JSON.stringify(nextLabels), new Date().toISOString(), weekStart);
+    }
+
+    return {
+      ...this.getWeekRoster(weekStart),
+      examType: resolvedType,
+      autoFilledCount
+    };
+  }
+
+  batchUpsertCells(rawWeekStart, updates) {
+    if (!Array.isArray(updates) || updates.length === 0) {
+      throw new ValidationError('Invalid updates payload', ['updates must be a non-empty array']);
+    }
+
+    const weekStart = normalizeWeekStart(rawWeekStart);
+    const empById = new Map(
+      this.db
+        .prepare('SELECT id, full_name, can_do_dat FROM employees')
+        .all()
+        .map((r) => [Number(r.id), { id: Number(r.id), fullName: r.full_name, canDoDat: Boolean(r.can_do_dat) }])
+    );
+
+    const normalized = [];
+    for (let i = 0; i < updates.length; i++) {
+      const u = updates[i] || {};
+      const employeeId = Number(u.employeeId);
+      const empInfo = empById.get(employeeId);
+      if (!empInfo) {
+        throw new NotFoundError(`Employee #${u.employeeId} not found`);
+      }
+      const dayIndex = validateDayIndex(Number(u.dayIndex));
+      const shiftType = u.shiftType;
+      if (shiftType !== 'DAY' && shiftType !== 'NIGHT') {
+        throw new ValidationError('Invalid shiftType', [
+          `updates[${i}].shiftType must be 'DAY' or 'NIGHT'`
+        ]);
+      }
+
+      if (shiftType === 'DAY' && !VALID_DAY_STATUSES.has(u.status)) {
+        throw new ValidationError('Invalid DAY status', [
+          `updates[${i}].status must be one of WORK, DAT, OFF, NB, LEAVE`
+        ]);
+      }
+      if (shiftType === 'DAY' && u.status === 'DAT' && !empInfo.canDoDat) {
+        throw new ValidationError('DAT not allowed for employee group', [
+          `Nhân viên '${empInfo.fullName}' thuộc nhóm không có lựa chọn chạy DAT`
+        ]);
+      }
+      if (shiftType === 'NIGHT' && !VALID_NIGHT_STATUSES.has(u.status)) {
+        throw new ValidationError('Invalid NIGHT status', [
+          `updates[${i}].status must be NIGHT or NONE`
+        ]);
+      }
+
+      const customLabel =
+        u.customLabel !== undefined && u.customLabel !== null && String(u.customLabel).trim() !== ''
+          ? String(u.customLabel).trim().slice(0, 40)
+          : null;
+
+      normalized.push({ employeeId, dayIndex, shiftType, status: u.status, customLabel });
+    }
+
+    const now = new Date().toISOString();
+    this.db.exec('BEGIN');
+    try {
+      this.ensureWeek(weekStart);
+
+      const upsertStmt = this.db.prepare(
+        `INSERT INTO shift_assignments (week_start, employee_id, day_index, shift_type, status, custom_label)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT (week_start, employee_id, day_index, shift_type)
+         DO UPDATE SET status = excluded.status, custom_label = excluded.custom_label`
+      );
+      const deleteStmt = this.db.prepare(
+        `DELETE FROM shift_assignments
+         WHERE week_start = ? AND employee_id = ? AND day_index = ? AND shift_type = ?`
+      );
+
+      for (const item of normalized) {
+        if (item.shiftType === 'NIGHT' && item.status === 'NONE') {
+          deleteStmt.run(weekStart, item.employeeId, item.dayIndex, 'NIGHT');
+        } else {
+          upsertStmt.run(
+            weekStart,
+            item.employeeId,
+            item.dayIndex,
+            item.shiftType,
+            item.status,
+            item.customLabel
+          );
+        }
+      }
+
+      this.db
+        .prepare('UPDATE weeks SET updated_at = ? WHERE week_start = ?')
+        .run(now, weekStart);
+
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+
+    return this.getWeekRoster(weekStart);
+  }
+
+  autoGenerateWeek(rawWeekStart, options = {}) {
+    const weekStart = normalizeWeekStart(rawWeekStart);
+    const prevWeekStart = addWeeks(weekStart, -1);
+
+    const employees = this.listEmployees({ includeInactive: false });
+    const { dayGrid: existingDayGrid } = this._loadGridsForWeek(weekStart);
+    const { dayGrid: prevWeekDayGrid, nightGrid: prevWeekNightGrid } =
+      this._loadGridsForWeek(prevWeekStart);
+
+    const openingNbByEmployee = this.computeOpeningNbBalances(weekStart, employees);
+    const constraints = this.listConstraints({ includeInactive: false });
+
+    const nightShiftTarget =
+      options.nightShiftTarget !== undefined ? Number(options.nightShiftTarget) : 2;
+    if (!Number.isInteger(nightShiftTarget) || nightShiftTarget < 0 || nightShiftTarget > 20) {
+      throw new ValidationError('Invalid nightShiftTarget', [
+        'nightShiftTarget must be an integer between 0 and 20'
+      ]);
+    }
+
+    this.ensureWeek(weekStart);
+    const weekRow = this.db
+      .prepare('SELECT day_labels_json FROM weeks WHERE week_start = ?')
+      .get(weekStart);
+    const dayLabels = parseDayLabels(weekRow?.day_labels_json);
+
+    let examDayTypes;
+    if (options.examDayTypes && typeof options.examDayTypes === 'object') {
+      examDayTypes = {};
+      for (const [k, v] of Object.entries(options.examDayTypes)) {
+        const d = validateDayIndex(Number(k));
+        if (VALID_EXAM_TYPES.has(v)) {
+          examDayTypes[String(d)] = v;
+        }
+      }
+      for (let d = 0; d < 7; d++) {
+        const t = examDayTypes[String(d)];
+        if (t === 'FULL') {
+          if (getDayExamType(dayLabels[String(d)]) !== 'FULL') {
+            dayLabels[String(d)] = 'SH ST';
+          }
+        } else if (t === 'COLLEGE') {
+          if (getDayExamType(dayLabels[String(d)]) !== 'COLLEGE') {
+            dayLabels[String(d)] = 'SH CĐ';
+          }
+        } else if (t === 'KTM') {
+          if (getDayExamType(dayLabels[String(d)]) !== 'KTM') {
+            dayLabels[String(d)] = 'KTM';
+          }
+        } else if (isExamDayLabel(dayLabels[String(d)])) {
+          delete dayLabels[String(d)];
+        }
+      }
+    } else if (Array.isArray(options.examDays)) {
+      examDayTypes = {};
+      const normalizedExamDays = [...new Set(options.examDays.map((d) => validateDayIndex(Number(d))))].sort(
+        (a, b) => a - b
+      );
+      const examSet = new Set(normalizedExamDays);
+      for (let d = 0; d < 7; d++) {
+        if (examSet.has(d)) {
+          examDayTypes[String(d)] = 'FULL';
+          if (getDayExamType(dayLabels[String(d)]) !== 'FULL') {
+            dayLabels[String(d)] = 'SH ST';
+          }
+        } else if (isExamDayLabel(dayLabels[String(d)])) {
+          delete dayLabels[String(d)];
+        }
+      }
+    } else {
+      examDayTypes = getExamDayTypesFromLabels(dayLabels);
+    }
+
+    const { updates, generationSummary } = generateWeeklySchedule({
+      employees,
+      existingDayGrid,
+      prevWeekDayGrid,
+      prevWeekNightGrid,
+      openingNbByEmployee,
+      constraints,
+      examDayTypes,
+      options: {
+        preserveSpecialCells: options.preserveSpecialCells !== false,
+        autoUseNb: options.autoUseNb !== false,
+        avoidWeekendOff: options.avoidWeekendOff !== false,
+        nightShiftTarget,
+        generateNightShifts: options.generateNightShifts !== false
+      }
+    });
+
+    this.updateWeekMeta(weekStart, {
+      dayLabels,
+      nightShiftTarget,
+      autoFillExamDays: false
+    });
+    const roster =
+      updates.length > 0 ? this.batchUpsertCells(weekStart, updates) : this.getWeekRoster(weekStart);
+
+    return {
+      ...roster,
+      generationSummary
+    };
+  }
+
+  copyFromWeek(rawTargetWeekStart, rawSourceWeekStart) {
+    const targetWeekStart = normalizeWeekStart(rawTargetWeekStart, 'weekStart');
+    const sourceWeekStart = normalizeWeekStart(rawSourceWeekStart, 'sourceWeekStart');
+
+    const sourceWeek = this.db
+      .prepare('SELECT * FROM weeks WHERE week_start = ?')
+      .get(sourceWeekStart);
+    const sourceRows = this.db
+      .prepare(
+        `SELECT sa.employee_id, sa.day_index, sa.shift_type, sa.status, sa.custom_label
+         FROM shift_assignments sa
+         JOIN employees e ON e.id = sa.employee_id
+         WHERE sa.week_start = ? AND e.active = 1`
+      )
+      .all(sourceWeekStart);
+
+    if (!sourceWeek && sourceRows.length === 0) {
+      throw new NotFoundError(`Source week ${sourceWeekStart} has no saved schedule`);
+    }
+
+    const now = new Date().toISOString();
+    this.db.exec('BEGIN');
+    try {
+      this.ensureWeek(targetWeekStart);
+      if (sourceWeek) {
+        this.db
+          .prepare(
+            `UPDATE weeks
+             SET day_labels_json = ?, night_shift_target = ?, updated_at = ?
+             WHERE week_start = ?`
+          )
+          .run(sourceWeek.day_labels_json, sourceWeek.night_shift_target, now, targetWeekStart);
+      }
+      this.db
+        .prepare('DELETE FROM shift_assignments WHERE week_start = ?')
+        .run(targetWeekStart);
+
+      const insertStmt = this.db.prepare(
+        `INSERT INTO shift_assignments (week_start, employee_id, day_index, shift_type, status, custom_label)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      );
+      for (const r of sourceRows) {
+        insertStmt.run(
+          targetWeekStart,
+          r.employee_id,
+          r.day_index,
+          r.shift_type,
+          r.status,
+          r.custom_label
+        );
+      }
+
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+
+    return this.getWeekRoster(targetWeekStart);
+  }
+
+  clearWeekShifts(rawWeekStart) {
+    const weekStart = this.ensureWeek(rawWeekStart);
+    this.db.exec('BEGIN');
+    try {
+      this.db.prepare('DELETE FROM shift_assignments WHERE week_start = ?').run(weekStart);
+      this.db
+        .prepare('UPDATE weeks SET updated_at = ? WHERE week_start = ?')
+        .run(new Date().toISOString(), weekStart);
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+    return this.getWeekRoster(weekStart);
+  }
+}

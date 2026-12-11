@@ -1,0 +1,445 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createDatabase } from '../../src/db/database.js';
+import { seedDatabaseIfEmpty, SAMPLE_WEEK_START } from '../../src/db/seed-data.js';
+import { ScheduleRepository } from '../../src/db/repository.js';
+import { createApp } from '../../src/app.js';
+
+async function withTestServer(fn) {
+  const db = createDatabase(':memory:');
+  seedDatabaseIfEmpty(db);
+  const repository = new ScheduleRepository(db);
+  const app = createApp({ repository, frontendDistDir: null });
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  try {
+    await fn(baseUrl);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    db.close();
+  }
+}
+
+test('Contract: GET /api/health & seeded sample week 2026-12-07', async () => {
+  await withTestServer(async (baseUrl) => {
+    const h = await fetch(`${baseUrl}/api/health`);
+    assert.equal(h.status, 200);
+    assert.deepEqual(await h.json(), { status: 'ok', dbReady: true });
+
+    const w = await fetch(`${baseUrl}/api/weeks/${SAMPLE_WEEK_START}`);
+    assert.equal(w.status, 200);
+    const data = await w.json();
+    assert.equal(data.weekStart, SAMPLE_WEEK_START);
+    assert.equal(data.employees.length, 33);
+    assert.deepEqual(data.meta.dayLabels, { 1: 'SH ST', 5: 'SH ST' });
+    assert.deepEqual(data.evaluation.dailyNightCounts, [2, 2, 2, 2, 2, 2, 2]);
+    assert.equal(data.evaluation.stats.fullWeekCount, 5);
+  });
+});
+
+test('Contract: Employees CRUD endpoints (POST/GET/PATCH/DELETE) and validation', async () => {
+  await withTestServer(async (baseUrl) => {
+    const bad = await fetch(`${baseUrl}/api/employees`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fullName: '   ' })
+    });
+    assert.equal(bad.status, 400);
+    assert.equal((await bad.json()).error.code, 'VALIDATION_ERROR');
+
+    const createdRes = await fetch(`${baseUrl}/api/employees`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fullName: 'Hoàng Nam',
+        shortName: 'Nam',
+        canWorkNight: true,
+        canDoDat: true,
+        targetDayShifts: 6
+      })
+    });
+    assert.equal(createdRes.status, 201);
+    const { employee } = await createdRes.json();
+    assert.equal(employee.shortName, 'Nam');
+    assert.equal(employee.canWorkNight, true);
+
+    const patchRes = await fetch(`${baseUrl}/api/employees/${employee.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ shortName: 'H.Nam', canWorkNight: false })
+    });
+    assert.equal(patchRes.status, 200);
+    const patched = (await patchRes.json()).employee;
+    assert.equal(patched.shortName, 'H.Nam');
+    assert.equal(patched.canWorkNight, false);
+
+    const delRes = await fetch(`${baseUrl}/api/employees/${employee.id}`, { method: 'DELETE' });
+    assert.equal(delRes.status, 200);
+
+    const missingRes = await fetch(`${baseUrl}/api/employees/999999`, { method: 'DELETE' });
+    assert.equal(missingRes.status, 404);
+  });
+});
+
+test('Contract: PUT /api/weeks/:weekStart/cells, PATCH meta, POST auto-generate & copy-from', async () => {
+  await withTestServer(async (baseUrl) => {
+    // Update single cell + validate bad status
+    const badCell = await fetch(`${baseUrl}/api/weeks/2026-12-14/cells`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        updates: [{ employeeId: 2, dayIndex: 0, shiftType: 'DAY', status: 'INVALID' }]
+      })
+    });
+    assert.equal(badCell.status, 400);
+
+    // Auto-generate next week 2026-12-14
+    const genRes = await fetch(`${baseUrl}/api/weeks/2026-12-14/auto-generate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ autoUseNb: true, avoidWeekendOff: true, nightShiftTarget: 2 })
+    });
+    assert.equal(genRes.status, 200);
+    const genData = await genRes.json();
+    assert.equal(genData.evaluation.stats.weekendOffCount, 0);
+    assert.equal(genData.generationSummary.autoNbAssignedCount, 5);
+    assert.deepEqual(genData.evaluation.dailyNightCounts, [2, 2, 2, 2, 2, 2, 2]);
+
+    // Update week meta
+    const metaRes = await fetch(`${baseUrl}/api/weeks/2026-12-14/meta`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ notes: 'Ghi chú tuần mới', dayLabels: { 1: 'SH ST' } })
+    });
+    assert.equal(metaRes.status, 200);
+    const metaData = await metaRes.json();
+    assert.equal(metaData.meta.notes, 'Ghi chú tuần mới');
+    assert.deepEqual(metaData.meta.dayLabels, { 1: 'SH ST' });
+
+    // Copy 2026-12-07 into 2026-12-21
+    const copyRes = await fetch(`${baseUrl}/api/weeks/2026-12-21/copy-from`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sourceWeekStart: SAMPLE_WEEK_START })
+    });
+    assert.equal(copyRes.status, 200);
+    const copied = await copyRes.json();
+    assert.equal(copied.evaluation.stats.fullWeekCount, 5);
+  });
+});
+
+test('Contract FR-011: seeded 3 default pair constraints & /api/constraints CRUD', async () => {
+  await withTestServer(async (baseUrl) => {
+    const listRes = await fetch(`${baseUrl}/api/constraints`);
+    assert.equal(listRes.status, 200);
+    const { constraints } = await listRes.json();
+    assert.equal(constraints.length, 3);
+
+    const pairNames = constraints.map((c) => `${c.employeeAName}↔${c.employeeBName}`).sort();
+    assert.deepEqual(pairNames, [
+      'Mỹ↔Châu',
+      'Thanh Sơn↔Trọng Duy',
+      'Trọng Duy↔Hữu Hòa'
+    ]);
+
+    // Duplicate pair -> 409
+    const dupRes = await fetch(`${baseUrl}/api/constraints`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        employeeAId: constraints[0].employeeBId,
+        employeeBId: constraints[0].employeeAId
+      })
+    });
+    assert.equal(dupRes.status, 409);
+
+    // Same employee -> 400
+    const sameRes = await fetch(`${baseUrl}/api/constraints`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ employeeAId: 1, employeeBId: 1 })
+    });
+    assert.equal(sameRes.status, 400);
+
+    // Create new pair -> toggle -> delete
+    const createRes = await fetch(`${baseUrl}/api/constraints`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ employeeAId: 2, employeeBId: 3, note: 'Test pair' })
+    });
+    assert.equal(createRes.status, 201);
+    const { constraint } = await createRes.json();
+
+    const patchRes = await fetch(`${baseUrl}/api/constraints/${constraint.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ active: false })
+    });
+    assert.equal(patchRes.status, 200);
+    assert.equal((await patchRes.json()).constraint.active, false);
+
+    const delRes = await fetch(`${baseUrl}/api/constraints/${constraint.id}`, {
+      method: 'DELETE'
+    });
+    assert.equal(delRes.status, 200);
+  });
+});
+
+test('Contract FR-012: annual leave quota defaults to 13, persists via employee PATCH, and triggers LEAVE_QUOTA_EXCEEDED over 13', async () => {
+  await withTestServer(async (baseUrl) => {
+    const w1Res = await fetch(`${baseUrl}/api/weeks/${SAMPLE_WEEK_START}`);
+    const w1 = await w1Res.json();
+    const quyen = w1.employees.find((e) => e.fullName === 'Quyên');
+    assert.equal(quyen.annualLeaveQuota, 13);
+    assert.equal(w1.evaluation.employeeSummaries[quyen.id].annualLeaveUsedTotal, 3);
+    assert.equal(w1.evaluation.employeeSummaries[quyen.id].annualLeaveRemaining, 10);
+    assert.equal(w1.evaluation.employeeSummaries[quyen.id].isLeaveExceeded, false);
+
+    // Simulate Quyên already used 11 leave days earlier in 2026 -> 11 + 3 = 14/13 -> exceeded!
+    const patchRes = await fetch(`${baseUrl}/api/employees/${quyen.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ initialLeaveUsed: 11 })
+    });
+    assert.equal(patchRes.status, 200);
+
+    const w1After = await (await fetch(`${baseUrl}/api/weeks/${SAMPLE_WEEK_START}`)).json();
+    assert.equal(w1After.evaluation.employeeSummaries[quyen.id].annualLeaveUsedTotal, 14);
+    assert.equal(w1After.evaluation.employeeSummaries[quyen.id].isLeaveExceeded, true);
+    assert.equal(w1After.evaluation.stats.leaveExceededCount, 1);
+  });
+});
+
+test('Contract FR-013: 4 employee groups are seeded accurately and DAT is rejected for NV văn phòng & Nhóm Chi–Diệp/Thúy', async () => {
+  await withTestServer(async (baseUrl) => {
+    const w1 = await (await fetch(`${baseUrl}/api/weeks/${SAMPLE_WEEK_START}`)).json();
+    assert.equal(w1.groups.length, 4);
+
+    const byName = (name) => w1.employees.find((e) => e.fullName === name);
+
+    // Group 1: Nghĩa -> T Anh 97 (8 employees, GV_DAT, canDoDat = true)
+    const g1 = w1.employees.filter((e) => e.departmentGroup === 'GV_DAT');
+    assert.equal(g1.length, 8);
+    assert.equal(g1[0].fullName, 'Nghĩa');
+    assert.equal(g1[g1.length - 1].fullName, 'T Anh 97');
+    assert.ok(g1.every((e) => e.canDoDat === true));
+
+    // Group 2: Tú -> Quý (7 employees, GV_SAN, canDoDat = true)
+    const g2 = w1.employees.filter((e) => e.departmentGroup === 'GV_SAN');
+    assert.equal(g2.length, 7);
+    assert.equal(g2[0].fullName, 'Tú');
+    assert.equal(g2[g2.length - 1].fullName, 'Quý');
+    assert.ok(g2.every((e) => e.canDoDat === true));
+
+    // Group 3: Lâm -> Tuấn Duy (13 employees, NV_VAN_PHONG, canDoDat = false)
+    const g3 = w1.employees.filter((e) => e.departmentGroup === 'NV_VAN_PHONG');
+    assert.equal(g3.length, 13);
+    assert.equal(g3[0].fullName, 'Lâm');
+    assert.equal(g3[g3.length - 1].fullName, 'Tuấn Duy');
+    assert.ok(g3.every((e) => e.canDoDat === false));
+
+    // Group 4: Chi -> Diệp/Thúy (5 employees, NV_HO_TRO, canDoDat = false)
+    const g4 = w1.employees.filter((e) => e.departmentGroup === 'NV_HO_TRO');
+    assert.equal(g4.length, 5);
+    assert.equal(g4[0].fullName, 'Chi');
+    assert.equal(g4[g4.length - 1].fullName, 'Diệp/Thúy');
+    assert.ok(g4.every((e) => e.canDoDat === false));
+
+    // Assigning DAT to Quý (GV_SAN) succeeds (200)
+    const okDat = await fetch(`${baseUrl}/api/weeks/2026-12-14/cells`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        updates: [{ employeeId: byName('Quý').id, dayIndex: 0, shiftType: 'DAY', status: 'DAT' }]
+      })
+    });
+    assert.equal(okDat.status, 200);
+
+    // Assigning DAT to Lâm (NV_VAN_PHONG) -> rejected 400 VALIDATION_ERROR
+    const rejectOffice = await fetch(`${baseUrl}/api/weeks/2026-12-14/cells`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        updates: [{ employeeId: byName('Lâm').id, dayIndex: 0, shiftType: 'DAY', status: 'DAT' }]
+      })
+    });
+    assert.equal(rejectOffice.status, 400);
+    assert.equal((await rejectOffice.json()).error.code, 'VALIDATION_ERROR');
+
+    // Assigning DAT to Chi (NV_HO_TRO) -> rejected 400 VALIDATION_ERROR
+    const rejectSep = await fetch(`${baseUrl}/api/weeks/2026-12-14/cells`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        updates: [{ employeeId: byName('Chi').id, dayIndex: 0, shiftType: 'DAY', status: 'DAT' }]
+      })
+    });
+    assert.equal(rejectSep.status, 400);
+  });
+});
+
+test('Contract FR-014: GET /api/weeks/:weekStart/export/pdf returns valid single-page PDF binary', async () => {
+  await withTestServer(async (baseUrl) => {
+    const res = await fetch(`${baseUrl}/api/weeks/${SAMPLE_WEEK_START}/export/pdf`);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('content-type'), 'application/pdf');
+    assert.ok(
+      res.headers.get('content-disposition')?.includes(`Lich_Truc_Tuan_${SAMPLE_WEEK_START}.pdf`)
+    );
+
+    const buf = Buffer.from(await res.arrayBuffer());
+    assert.ok(buf.length > 5000, `Expected substantial PDF size, got ${buf.length} bytes`);
+    assert.equal(buf.subarray(0, 5).toString('ascii'), '%PDF-');
+    // Confirm single-page output (/Count 1)
+    const rawLatin1 = buf.toString('latin1');
+    assert.ok(rawLatin1.includes('/Count 1'));
+    // System-only columns (Quỹ NB, Phép năm) must never be drawn in exported PDF
+    assert.equal(rawLatin1.includes('0/13'), false);
+  });
+});
+
+test('Contract FR-015: POST /api/weeks/:weekStart/exam-day immediately fills all 33 staff to WORK and auto-generate respects examDays', async () => {
+  await withTestServer(async (baseUrl) => {
+    // Enable Sát hạch on empty week 2026-12-14 Tuesday (dayIndex 1)
+    const examRes = await fetch(`${baseUrl}/api/weeks/2026-12-14/exam-day`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ dayIndex: 1, enabled: true, label: 'SH ST' })
+    });
+    assert.equal(examRes.status, 200);
+    const examData = await examRes.json();
+    // 33 staff on Tuesday (day 1) + Diệp/Thúy prep day on Monday (day 0) = 34 cells
+    assert.equal(examData.autoFilledCount, 34);
+    assert.equal(examData.evaluation.dailyDayActiveCounts[1], 33);
+    const diepThuy = examData.employees.find((e) => e.fullName === 'Diệp/Thúy');
+    assert.equal(examData.dayGrid[diepThuy.id]?.['0']?.status, 'WORK');
+    assert.equal(examData.dayGrid[diepThuy.id]?.['1']?.status, 'WORK');
+    assert.equal(examData.meta.dayLabels['1'], 'SH ST');
+    assert.deepEqual(examData.meta.examDays, [1]);
+
+    // Auto-generate week 2026-12-21 with examDays [1, 5] -> both days 33/33 full, 0 examDayOff
+    const genRes = await fetch(`${baseUrl}/api/weeks/2026-12-21/auto-generate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ examDays: [1, 5], avoidWeekendOff: true, nightShiftTarget: 2 })
+    });
+    assert.equal(genRes.status, 200);
+    const genData = await genRes.json();
+    assert.equal(genData.evaluation.dailyDayActiveCounts[1], 33);
+    assert.equal(genData.evaluation.dailyDayActiveCounts[5], 33);
+    assert.equal(genData.evaluation.stats.examDayOffCount, 0);
+    assert.equal(genData.evaluation.stats.pairConflictCount, 0);
+  });
+});
+
+test('Contract FR-016: Sát hạch Cao Đẳng (SH CĐ) fills exact 13 required staff (Group 2 sân + CNTT + Cantin Mỹ/Uyên) and scopes warnings', async () => {
+  await withTestServer(async (baseUrl) => {
+    const res = await fetch(`${baseUrl}/api/weeks/2026-12-14/exam-day`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ dayIndex: 2, enabled: true, examType: 'COLLEGE', label: 'SH CĐ' })
+    });
+    assert.equal(res.status, 200);
+    const data = await res.json();
+
+    // 13 (Group 2 sân + CNTT + Cantin) + Diệp/Thúy on day 2 & day 1 (day before) = 15 cells
+    assert.equal(data.autoFilledCount, 15);
+    assert.equal(data.meta.dayLabels['2'], 'SH CĐ');
+    assert.equal(data.meta.examDayTypes['2'], 'COLLEGE');
+
+    const byName = (name) => data.employees.find((e) => e.fullName === name);
+    const mustWork = [
+      'Tú', 'Thức', 'Lộc', 'Thanh Duy', 'Kiệt', 'Hoàng Duy', 'Quý',
+      'Thanh Sơn', 'Hữu Hòa', 'Trọng Duy', 'Trúc',
+      'Mỹ', 'Uyên', 'Diệp/Thúy'
+    ];
+    for (const name of mustWork) {
+      const emp = byName(name);
+      assert.equal(data.dayGrid[emp.id]?.['2']?.status, 'WORK', `Expected ${name} to be WORK on SH CĐ`);
+    }
+    // Diệp/Thúy ALSO auto-scheduled on the day before (day 1)
+    assert.equal(data.dayGrid[byName('Diệp/Thúy').id]?.['1']?.status, 'WORK');
+
+    // Non-required staff should remain untouched on empty week
+    for (const other of ['Nghĩa', 'Lâm', 'Châu', 'Chi']) {
+      const emp = byName(other);
+      assert.equal(data.dayGrid[emp.id]?.['2'], undefined, `Expected ${other} untouched on SH CĐ`);
+    }
+
+    // Setting Mỹ (required Cantin) OFF on SH CĐ triggers EXAM_DAY_OFF; setting Lâm OFF does NOT
+    const warnRes = await fetch(`${baseUrl}/api/weeks/2026-12-14/cells`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        updates: [
+          { employeeId: byName('Mỹ').id, dayIndex: 2, shiftType: 'DAY', status: 'OFF' },
+          { employeeId: byName('Lâm').id, dayIndex: 2, shiftType: 'DAY', status: 'OFF' }
+        ]
+      })
+    });
+    const warnData = await warnRes.json();
+    assert.equal(warnData.evaluation.stats.examDayOffCount, 1);
+    assert.ok(
+      warnData.evaluation.warnings.some(
+        (w) => w.code === 'EXAM_DAY_OFF' && w.employeeId === byName('Mỹ').id
+      )
+    );
+  });
+});
+
+test('Contract FR-017: KTM fills Group 1 (8) + Group 2 (7) + Group 3 (13) + Diệp/Thúy on day & day-before (30 cells) and warns on prep-day OFF', async () => {
+  await withTestServer(async (baseUrl) => {
+    // Enable KTM on Thursday (dayIndex 3) of empty week 2026-12-14
+    const res = await fetch(`${baseUrl}/api/weeks/2026-12-14/exam-day`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ dayIndex: 3, enabled: true, examType: 'KTM', label: 'KTM' })
+    });
+    assert.equal(res.status, 200);
+    const data = await res.json();
+
+    // 8 (GV_DAT) + 7 (GV_SAN) + 13 (NV_VAN_PHONG) + Diệp/Thúy on day 3 & day 2 = 30 cells
+    assert.equal(data.autoFilledCount, 30);
+    assert.equal(data.meta.dayLabels['3'], 'KTM');
+    assert.equal(data.meta.examDayTypes['3'], 'KTM');
+
+    const byName = (name) => data.employees.find((e) => e.fullName === name);
+    for (const emp of data.employees) {
+      if (
+        emp.departmentGroup === 'GV_DAT' ||
+        emp.departmentGroup === 'GV_SAN' ||
+        emp.departmentGroup === 'NV_VAN_PHONG'
+      ) {
+        assert.equal(data.dayGrid[emp.id]?.['3']?.status, 'WORK', `${emp.fullName} must work on KTM`);
+      }
+    }
+
+    // Diệp/Thúy works BOTH day 2 (prep day before KTM) and day 3 (KTM day)
+    const diepThuy = byName('Diệp/Thúy');
+    assert.equal(data.dayGrid[diepThuy.id]?.['2']?.status, 'WORK');
+    assert.equal(data.dayGrid[diepThuy.id]?.['3']?.status, 'WORK');
+
+    // Other Group 4 staff (Chi, Quyên, Giang, Ngân) remain untouched on KTM
+    assert.equal(data.dayGrid[byName('Chi').id]?.['3'], undefined);
+    assert.equal(data.dayGrid[byName('Giang').id]?.['3'], undefined);
+
+    // Turning Diệp/Thúy OFF on day 2 (prep day before KTM) triggers EXAM_DAY_OFF warning
+    const warnRes = await fetch(`${baseUrl}/api/weeks/2026-12-14/cells`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        updates: [{ employeeId: diepThuy.id, dayIndex: 2, shiftType: 'DAY', status: 'OFF' }]
+      })
+    });
+    const warnData = await warnRes.json();
+    assert.equal(warnData.evaluation.stats.examDayOffCount, 1);
+    assert.ok(
+      warnData.evaluation.warnings.some(
+        (w) => w.code === 'EXAM_DAY_OFF' && w.employeeId === diepThuy.id && w.dayIndex === 2
+      )
+    );
+  });
+});
