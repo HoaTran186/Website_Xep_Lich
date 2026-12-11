@@ -168,7 +168,7 @@ test('FR-011: auto-scheduler strictly avoids same-day-off conflicts for Mỹ↔C
   assert.equal(evaluation.stats.weekendOffCount, 0);
 });
 
-test('FR-015: auto-scheduler schedules 100% full staffing (all 33 staff incl. part-time) on Sát hạch examDays', () => {
+test('FR-015: auto-scheduler schedules Groups 1-3 + Diệp/Thúy full on Sát hạch examDays while exempting other Group 4 (Vincom) staff', () => {
   const employees = makeEmployeesFromSeed();
   const examDays = [1, 5]; // Thứ 3 & Thứ 7 = Sát hạch (SH ST)
 
@@ -187,9 +187,31 @@ test('FR-015: auto-scheduler schedules 100% full staffing (all 33 staff incl. pa
     nightShiftTarget: 2
   });
 
-  // All 33 employees (including Nghĩa & Diệp/Thúy) MUST work on both exam days
-  assert.equal(evaluation.dailyDayActiveCounts[1], 33);
-  assert.equal(evaluation.dailyDayActiveCounts[5], 33);
+  // All 29 required staff (Groups 1-3 + Diệp/Thúy) MUST work on both exam days
+  for (const emp of employees) {
+    const isExemptGroup4 =
+      emp.departmentGroup === 'NV_HO_TRO' && emp.fullName !== 'Diệp/Thúy';
+    if (!isExemptGroup4) {
+      assert.equal(dayGrid[emp.id][1].status, 'WORK', `${emp.fullName} must work on SH day 1`);
+      assert.equal(dayGrid[emp.id][5].status, 'WORK', `${emp.fullName} must work on SH day 5`);
+    }
+  }
+  // Diệp/Thúy also works prep days (day 0 & day 4)
+  const diepThuy = employees.find((e) => e.fullName === 'Diệp/Thúy');
+  assert.equal(dayGrid[diepThuy.id][0].status, 'WORK');
+  assert.equal(dayGrid[diepThuy.id][4].status, 'WORK');
+
+  // Setting Chi (Group 4 / Vincom, non-Diệp/Thúy) OFF on exam day 1 MUST NOT trigger EXAM_DAY_OFF
+  const chi = employees.find((e) => e.fullName === 'Chi');
+  dayGrid[chi.id][1] = { status: 'OFF', customLabel: null };
+  const evalWithChiOff = evaluateWeek({
+    employees,
+    dayGrid,
+    nightGrid,
+    examDays,
+    nightShiftTarget: 2
+  });
+  assert.equal(evalWithChiOff.stats.examDayOffCount, 0);
   assert.equal(evaluation.stats.examDayOffCount, 0);
   assert.equal(evaluation.stats.weekendOffCount, 0);
 });
@@ -276,7 +298,13 @@ test('FR-017: KTM keeps Group 2 + Group 3 full and schedules Diệp/Thúy on all
     assert.equal(dayGrid[nghia.id][d].status, 'WORK', `Nghĩa must work on event day ${d}`);
   }
 
-  assert.equal(evaluation.dailyDayActiveCounts[1], 33);
+  // On FULL exam day (day 1), all 29 required staff (Groups 1-3 + Diệp/Thúy) work, while other Group 4 (Vincom) staff may rest
+  assert.ok(evaluation.dailyDayActiveCounts[1] >= 29);
+  for (const emp of employees) {
+    if (emp.departmentGroup !== 'NV_HO_TRO' || emp.fullName === 'Diệp/Thúy') {
+      assert.equal(dayGrid[emp.id][1].status, 'WORK', `${emp.fullName} must work on FULL SH day 1`);
+    }
+  }
   assert.equal(evaluation.stats.examDayOffCount, 0);
   assert.equal(evaluation.stats.weekendOffCount, 0);
 });

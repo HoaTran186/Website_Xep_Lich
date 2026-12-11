@@ -301,7 +301,7 @@ test('Contract FR-014: GET /api/weeks/:weekStart/export/pdf returns valid single
   });
 });
 
-test('Contract FR-015: POST /api/weeks/:weekStart/exam-day immediately fills all 33 staff to WORK and auto-generate respects examDays', async () => {
+test('Contract FR-015: POST /api/weeks/:weekStart/exam-day fills Groups 1-3 + Diệp/Thúy (exempting other Group 4 / Vincom staff) and auto-generate respects examDays', async () => {
   await withTestServer(async (baseUrl) => {
     // Enable Sát hạch on empty week 2026-12-14 Tuesday (dayIndex 1)
     const examRes = await fetch(`${baseUrl}/api/weeks/2026-12-14/exam-day`, {
@@ -311,16 +311,21 @@ test('Contract FR-015: POST /api/weeks/:weekStart/exam-day immediately fills all
     });
     assert.equal(examRes.status, 200);
     const examData = await examRes.json();
-    // 32 other staff on Tuesday (day 1; Vân already defaults to Mon–Sat WORK) + Diệp/Thúy prep day on Monday (day 0) = 33 newly filled cells
-    assert.equal(examData.autoFilledCount, 33);
-    assert.equal(examData.evaluation.dailyDayActiveCounts[1], 33);
-    const diepThuy = examData.employees.find((e) => e.fullName === 'Diệp/Thúy');
+    // 28 Groups 1-3 (minus Vân already default WORK on Tue = 27) + Diệp/Thúy on day 1 & day 0 = 29 newly filled cells
+    assert.equal(examData.autoFilledCount, 29);
+    assert.equal(examData.evaluation.dailyDayActiveCounts[1], 29);
+    const byName = (name) => examData.employees.find((e) => e.fullName === name);
+    const diepThuy = byName('Diệp/Thúy');
     assert.equal(examData.dayGrid[diepThuy.id]?.['0']?.status, 'WORK');
     assert.equal(examData.dayGrid[diepThuy.id]?.['1']?.status, 'WORK');
+    // Other Group 4 (Nhóm Vincom) members remain untouched
+    for (const exemptName of ['Chi', 'Quyên', 'Giang', 'Ngân']) {
+      assert.equal(examData.dayGrid[byName(exemptName).id]?.['1'], undefined);
+    }
     assert.equal(examData.meta.dayLabels['1'], 'SH ST');
     assert.deepEqual(examData.meta.examDays, [1]);
 
-    // Auto-generate week 2026-12-21 with examDays [1, 5] -> both days 33/33 full, 0 examDayOff
+    // Auto-generate week 2026-12-21 with examDays [1, 5] -> all 29 required staff WORK on both days, 0 examDayOff
     const genRes = await fetch(`${baseUrl}/api/weeks/2026-12-21/auto-generate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -328,8 +333,14 @@ test('Contract FR-015: POST /api/weeks/:weekStart/exam-day immediately fills all
     });
     assert.equal(genRes.status, 200);
     const genData = await genRes.json();
-    assert.equal(genData.evaluation.dailyDayActiveCounts[1], 33);
-    assert.equal(genData.evaluation.dailyDayActiveCounts[5], 33);
+    for (const emp of genData.employees) {
+      const isExemptGroup4 =
+        emp.departmentGroup === 'NV_HO_TRO' && emp.fullName !== 'Diệp/Thúy';
+      if (!isExemptGroup4) {
+        assert.equal(genData.dayGrid[emp.id]?.['1']?.status, 'WORK');
+        assert.equal(genData.dayGrid[emp.id]?.['5']?.status, 'WORK');
+      }
+    }
     assert.equal(genData.evaluation.stats.examDayOffCount, 0);
     assert.equal(genData.evaluation.stats.pairConflictCount, 0);
   });

@@ -161,3 +161,11 @@ description: "Task list for feature 002-weekly-shift-scheduler"
 - [X] T062 Add `department_groups` table, idempotent seed, `listGroups`/`updateGroup` repository methods, and `GET/PATCH /api/groups` endpoints in `backend/src/`
 - [X] T063 Wire live `groups` across `App.jsx`, `PaintToolbar.jsx`, `ConstraintModal.jsx`, `ScheduleTable.jsx` (inline rename), and `EmployeeModal.jsx` (rename tab)
 - [X] T064 Add FR-020 contract tests, rebuild frontend, and restart server
+
+---
+
+## Phase 17: Multi-Cell Selection & Bulk Actions (FR-021)
+
+- [X] T065 Add `SELECT` (**Chọn nhiều ô**) mode to `frontend/src/components/PaintToolbar.jsx` and wire `onNotify` in `frontend/src/App.jsx`
+- [X] T066 Implement rectangular drag-select, `Ctrl/Shift` multi-select, floating bulk action bar, multi-cell context menu, and `Delete`/`Esc` shortcuts in `frontend/src/components/ScheduleTable.jsx` & `frontend/src/styles.css`
+- [X] T067 Verify backend tests & production frontend build (`npm test`, `npm run build`)

@@ -220,8 +220,17 @@ export function createApp({ repository, frontendDistDir = DEFAULT_FRONTEND_DIST 
 
   // Serve built React SPA when frontend/dist exists
   if (frontendDistDir && fs.existsSync(path.join(frontendDistDir, 'index.html'))) {
-    app.use(express.static(frontendDistDir));
+    app.use(
+      express.static(frontendDistDir, {
+        setHeaders(res, filePath) {
+          if (filePath.endsWith('index.html')) {
+            res.setHeader('Cache-Control', 'no-store');
+          }
+        }
+      })
+    );
     app.get(/^(?!\/api).*/, (_req, res) => {
+      res.setHeader('Cache-Control', 'no-store');
       res.sendFile(path.join(frontendDistDir, 'index.html'));
     });
   }

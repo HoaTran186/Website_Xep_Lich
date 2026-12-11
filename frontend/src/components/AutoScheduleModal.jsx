@@ -118,7 +118,7 @@ export default function AutoScheduleModal({
               })}
             </div>
             <div className="exam-picker-legend">
-              <span><strong>★ SH</strong>: Full toàn TT</span>
+              <span><strong>★ SH</strong>: Full Nhóm 1–3 & Diệp/Thúy (trừ phần còn lại Nhóm 4)</span>
               <span>•</span>
               <span><strong>CĐ</strong>: Nhóm 2 sân + Nghĩa + CNTT + Cantin Mỹ/Uyên</span>
               <span>•</span>

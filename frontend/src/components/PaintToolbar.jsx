@@ -1,9 +1,10 @@
 import React from 'react';
-import { MousePointerClick, Paintbrush, Search, Filter, Layers } from 'lucide-react';
+import { MousePointerClick, Paintbrush, BoxSelect, Search, Filter, Layers } from 'lucide-react';
 import { DEPARTMENT_GROUPS } from '../constants/groups.js';
 
 export const BRUSH_MODES = [
-  { id: 'CYCLE', label: 'Bấm xoay vòng', hint: 'Ô trống → Tên GV/NV → DAT → NB → Phép P → Trống (Chuột phải mở menu)', color: 'cycle' },
+  { id: 'CYCLE', label: 'Bấm xoay vòng', hint: 'Bấm để đổi (Trống → Tên GV/NV → DAT → NB → P) hoặc giữ chuột kéo để tô nhiều ô giống Ca đêm; giữ Ctrl/Shift để chọn nhiều ô', color: 'cycle' },
+  { id: 'SELECT', label: 'Chọn nhiều ô', hint: 'Kéo chọn vùng nhiều ô (hoặc giữ Ctrl/Shift chọn thêm) rồi áp dụng tác vụ hàng loạt', color: 'select' },
   { id: 'WORK', label: 'Đi làm', hint: 'Tô trạng thái đi làm bình thường', color: 'work' },
   { id: 'DAT', label: 'DAT', hint: 'Tô ca DAT (xanh dương, tính công)', color: 'dat' },
   { id: 'OFF', label: 'Nghỉ tuần', hint: 'Tô ô trống (nghỉ thường 1 ngày/tuần)', color: 'off' },
@@ -26,8 +27,14 @@ export default function PaintToolbar({
     <div className="paint-toolbar no-print">
       <div className="brush-group">
         <span className="toolbar-label">
-          {brushMode === 'CYCLE' ? <MousePointerClick size={15} /> : <Paintbrush size={15} />}
-          Chế độ tô ô:
+          {brushMode === 'SELECT' ? (
+            <BoxSelect size={15} />
+          ) : brushMode === 'CYCLE' ? (
+            <MousePointerClick size={15} />
+          ) : (
+            <Paintbrush size={15} />
+          )}
+          Chế độ:
         </span>
         <div className="brush-pills">
           {BRUSH_MODES.map((m) => (
@@ -38,7 +45,7 @@ export default function PaintToolbar({
               onClick={() => onSelectBrush(m.id)}
               title={m.hint}
             >
-              <span className={`dot dot-${m.color}`} />
+              {m.id === 'SELECT' ? <BoxSelect size={13} /> : <span className={`dot dot-${m.color}`} />}
               {m.label}
             </button>
           ))}

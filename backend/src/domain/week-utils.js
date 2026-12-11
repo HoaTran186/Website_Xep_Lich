@@ -98,9 +98,9 @@ export const VALID_EXAM_TYPES = new Set(['FULL', 'COLLEGE', 'KTM']);
 
 /**
  * Classifies a day sub-label into:
- * - 'COLLEGE': Sát hạch Cao Đẳng (SH CĐ) -> Nhóm 2 sân + CNTT + Cantin Mỹ/Uyên + Diệp/Thúy (+ ngày trước)
- * - 'KTM': Kiểm tra môn (KTM) -> Nhóm 2 sân + Nhóm 3 văn phòng + Diệp/Thúy (+ ngày trước)
- * - 'FULL': Sát hạch toàn trung tâm (SH ST / Sát hạch) -> Full 100% nhân sự (+ Diệp/Thúy ngày trước)
+ * - 'COLLEGE': Sát hạch Cao Đẳng (SH CĐ) -> Nhóm 2 sân + Nghĩa + CNTT + Cantin Mỹ/Uyên + Diệp/Thúy (+ ngày trước)
+ * - 'KTM': Kiểm tra môn (KTM) -> Nhóm 1 + Nhóm 2 + Nhóm 3 + Diệp/Thúy (+ ngày trước)
+ * - 'FULL': Sát hạch (SH ST / Sát hạch) -> Nhóm 1 + Nhóm 2 + Nhóm 3 + Diệp/Thúy (+ ngày trước); các nhân sự khác của Nhóm 4 (NV_HO_TRO / Vincom) không bắt buộc
  * - null: Normal day
  */
 export function getDayExamType(label) {
@@ -169,6 +169,19 @@ export function isEventPrepStaff(emp) {
 }
 
 /**
+ * Returns true if the employee MUST work full on Sát hạch (SH ST / FULL) days:
+ * - All Group 1 (GV_DAT), Group 2 (GV_SAN), Group 3 (NV_VAN_PHONG)
+ * - In Group 4 (NV_HO_TRO / Nhóm Vincom): ONLY Diệp/Thúy is required; other members are exempt
+ */
+export function isRequiredForFullExam(emp) {
+  if (!emp) return false;
+  if (emp.departmentGroup === 'NV_HO_TRO') {
+    return isEventPrepStaff(emp);
+  }
+  return true;
+}
+
+/**
  * Single source of truth for whether an employee is required to work on `dayIndex`
  * given `examDayTypes` ({ "0".."6": "FULL" | "COLLEGE" | "KTM" }).
  * Returns null if not required, or { reasonType: 'FULL'|'COLLEGE'|'KTM'|'PREP', targetEventType, eventDayIndex }.
@@ -177,7 +190,7 @@ export function getEmployeeEventRequirementOnDay(emp, dayIndex, examDayTypes = {
   if (!emp || !emp.canWorkDay) return null;
 
   const todayType = examDayTypes?.[String(dayIndex)] || null;
-  if (todayType === 'FULL') {
+  if (todayType === 'FULL' && isRequiredForFullExam(emp)) {
     return { reasonType: 'FULL', targetEventType: 'FULL', eventDayIndex: dayIndex };
   }
   if (todayType === 'COLLEGE' && (isRequiredForCollegeExam(emp) || isEventPrepStaff(emp))) {

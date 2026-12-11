@@ -144,8 +144,8 @@ export default function App() {
             showToast(
               'ok',
               updated.autoFilledCount > 0
-                ? `Đã bật Sát hạch ${dayNames[dayIndex]} (SH ST) — tự động xếp làm full & Diệp/Thúy ngày trước (+${updated.autoFilledCount} ô).`
-                : `Đã bật Sát hạch ${dayNames[dayIndex]} (SH ST) — toàn bộ nhân viên đã đi làm full.`
+                ? `Đã bật Sát hạch ${dayNames[dayIndex]} (SH ST) — tự động full Nhóm 1–3 & Diệp/Thúy cả ngày trước (+${updated.autoFilledCount} ô).`
+                : `Đã bật Sát hạch ${dayNames[dayIndex]} (SH ST) — toàn bộ nhân sự bắt buộc đã đi làm full.`
             );
           }
         } else {
@@ -414,6 +414,7 @@ export default function App() {
             onToggleExamDay={handleToggleExamDay}
             onEditEmployee={(empId) => setEmployeeModal({ open: true, employeeId: empId })}
             onRenameGroup={handleRenameGroup}
+            onNotify={showToast}
             onBlockedAction={(msg) => showToast('error', msg)}
           />
         )}
