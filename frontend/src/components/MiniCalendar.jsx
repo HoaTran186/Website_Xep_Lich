@@ -15,7 +15,13 @@ function getTodayIso() {
   return toIsoDate(now.getFullYear(), now.getMonth(), now.getDate());
 }
 
-export default function MiniCalendar({ weekStart, dates = [], onPickDate }) {
+export default function MiniCalendar({
+  weekStart,
+  dates = [],
+  monthlyEvents = {},
+  onPickDate,
+  onOpenMonthlyEvents
+}) {
   const todayIso = useMemo(() => getTodayIso(), []);
   const activeDateSet = useMemo(() => new Set(dates || []), [dates]);
 
@@ -94,6 +100,16 @@ export default function MiniCalendar({ weekStart, dates = [], onPickDate }) {
           </strong>
         </div>
         <div className="mini-cal-nav">
+          {onOpenMonthlyEvents && (
+            <button
+              type="button"
+              className="mini-cal-plan-btn"
+              onClick={onOpenMonthlyEvents}
+              title="Nhập trước lịch Sát hạch / SH CĐ / KTM cho cả tháng"
+            >
+              + SH/KTM
+            </button>
+          )}
           <button
             type="button"
             className="mini-cal-today-btn"
@@ -134,17 +150,25 @@ export default function MiniCalendar({ weekStart, dates = [], onPickDate }) {
           const isToday = c.iso === todayIso;
           const isInActiveWeek = activeDateSet.has(c.iso);
           const isWeekend = idx % 7 >= 5;
+          const ev = monthlyEvents[c.iso];
           return (
             <button
               key={c.iso}
               type="button"
               className={`mini-cal-day ${c.inMonth ? '' : 'outside'} ${
                 isInActiveWeek ? 'in-active-week' : ''
-              } ${isToday ? 'is-today' : ''} ${isWeekend ? 'is-wknd' : ''}`}
+              } ${isToday ? 'is-today' : ''} ${isWeekend ? 'is-wknd' : ''} ${
+                ev ? `has-ev-${ev.eventType.toLowerCase()}` : ''
+              }`}
               onClick={() => onPickDate?.(c.iso)}
-              title={`Xem lịch tuần chứa ngày ${c.iso.split('-').reverse().join('/')}`}
+              title={
+                ev
+                  ? `${c.iso.split('-').reverse().join('/')}: ${ev.label} • Bấm để mở tuần này`
+                  : `Xem lịch tuần chứa ngày ${c.iso.split('-').reverse().join('/')}`
+              }
             >
-              {c.day}
+              <span>{c.day}</span>
+              {ev && <i className={`mini-ev-dot dot-${ev.eventType.toLowerCase()}`} />}
             </button>
           );
         })}

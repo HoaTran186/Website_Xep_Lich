@@ -95,6 +95,14 @@ export function createDatabase(dbPath = ':memory:') {
     CREATE INDEX IF NOT EXISTS idx_snapshots_week_id
       ON week_snapshots (week_start, id DESC);
 
+    CREATE TABLE IF NOT EXISTS monthly_events (
+      event_date TEXT PRIMARY KEY,
+      event_type TEXT NOT NULL CHECK (event_type IN ('FULL', 'COLLEGE', 'KTM')),
+      label TEXT NOT NULL,
+      note TEXT NOT NULL DEFAULT '',
+      updated_at TEXT NOT NULL
+    );
+
     CREATE INDEX IF NOT EXISTS idx_assignments_week_type
       ON shift_assignments (week_start, shift_type);
     CREATE INDEX IF NOT EXISTS idx_assignments_emp_week

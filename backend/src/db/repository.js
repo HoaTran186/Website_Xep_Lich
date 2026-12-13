@@ -609,6 +609,48 @@ export class ScheduleRepository {
         }
       }
     }
+
+    // 3. Pre-seed any scheduled monthly_events (SH ST / SH CĐ / KTM) for this week's dates
+    const dates = getWeekDates(weekStart);
+    const weekEvents = this.listMonthlyEventsForDates(dates);
+    if (weekEvents.length > 0) {
+      const currentRow = this.db
+        .prepare('SELECT day_labels_json FROM weeks WHERE week_start = ?')
+        .get(weekStart);
+      const labels = parseDayLabels(currentRow?.day_labels_json);
+      const examDayTypes = {};
+      for (const ev of weekEvents) {
+        const dIdx = dates.indexOf(ev.eventDate);
+        if (dIdx >= 0) {
+          labels[String(dIdx)] = ev.label;
+          examDayTypes[String(dIdx)] = ev.eventType;
+        }
+      }
+      this.db
+        .prepare('UPDATE weeks SET day_labels_json = ?, updated_at = ? WHERE week_start = ?')
+        .run(JSON.stringify(labels), new Date().toISOString(), weekStart);
+
+      const activeDayEmps = this.listEmployees({ includeInactive: false }).filter(
+        (e) => e.canWorkDay
+      );
+      const upsertDay = this.db.prepare(
+        `INSERT INTO shift_assignments
+         (week_start, employee_id, day_index, shift_type, status, custom_label)
+         VALUES (?, ?, ?, 'DAY', 'WORK', NULL)
+         ON CONFLICT (week_start, employee_id, day_index, shift_type)
+         DO UPDATE SET status = CASE
+           WHEN shift_assignments.status IN ('WORK', 'DAT', 'LEAVE') THEN shift_assignments.status
+           ELSE 'WORK'
+         END`
+      );
+      for (let d = 0; d < 7; d++) {
+        for (const emp of activeDayEmps) {
+          if (getEmployeeEventRequirementOnDay(emp, d, examDayTypes)) {
+            upsertDay.run(weekStart, emp.id, d);
+          }
+        }
+      }
+    }
   }
 
   ensureWeek(rawWeekStart, { seedDefaultNights = true, seedDefaults = seedDefaultNights } = {}) {
@@ -772,6 +814,33 @@ export class ScheduleRepository {
     }
 
     const dates = getWeekDates(weekStart);
+
+    // Merge pre-scheduled monthly_events (FR-025) for this week's dates on brand-new unsaved weeks
+    if (!weekRow) {
+      const weekEvents = this.listMonthlyEventsForDates(dates);
+      const scheduledTypes = {};
+      for (const ev of weekEvents) {
+        const dIdx = dates.indexOf(ev.eventDate);
+        if (dIdx >= 0) {
+          meta.dayLabels[String(dIdx)] = ev.label;
+          scheduledTypes[String(dIdx)] = ev.eventType;
+        }
+      }
+      if (Object.keys(scheduledTypes).length > 0) {
+        for (let d = 0; d < 7; d++) {
+          for (const emp of employees) {
+            if (!emp.active || !emp.canWorkDay) continue;
+            if (getEmployeeEventRequirementOnDay(emp, d, scheduledTypes)) {
+              if (!dayGrid[emp.id]) dayGrid[emp.id] = {};
+              const cur = dayGrid[emp.id][d];
+              if (!cur || (cur.status !== 'DAT' && cur.status !== 'LEAVE')) {
+                dayGrid[emp.id][d] = { status: 'WORK', customLabel: cur?.customLabel ?? null };
+              }
+            }
+          }
+        }
+      }
+    }
     const leaveYear = Number(weekStart.slice(0, 4));
     const examDayTypes = getExamDayTypesFromLabels(meta.dayLabels);
     const examDays = getExamDaysFromLabels(meta.dayLabels);
@@ -1421,6 +1490,123 @@ export class ScheduleRepository {
       ...this.getWeekRoster(weekStart),
       restoredFrom: snap.action_label,
       restoredAt: snap.created_at
+    };
+  }
+
+  listMonthlyEvents({ month = null } = {}) {
+    let rows;
+    if (month && /^\d{4}-\d{2}$/.test(month)) {
+      rows = this.db
+        .prepare(
+          `SELECT * FROM monthly_events
+           WHERE event_date >= ? AND event_date <= ?
+           ORDER BY event_date ASC`
+        )
+        .all(`${month}-01`, `${month}-31`);
+    } else {
+      rows = this.db
+        .prepare('SELECT * FROM monthly_events ORDER BY event_date ASC')
+        .all();
+    }
+    return rows.map((r) => ({
+      eventDate: r.event_date,
+      eventType: r.event_type,
+      label: r.label,
+      note: r.note || '',
+      updatedAt: r.updated_at
+    }));
+  }
+
+  listMonthlyEventsForDates(dates = []) {
+    if (!Array.isArray(dates) || dates.length === 0) return [];
+    const minD = dates[0];
+    const maxD = dates[dates.length - 1];
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM monthly_events
+         WHERE event_date >= ? AND event_date <= ?
+         ORDER BY event_date ASC`
+      )
+      .all(minD, maxD);
+    return rows.map((r) => ({
+      eventDate: r.event_date,
+      eventType: r.event_type,
+      label: r.label,
+      note: r.note || '',
+      updatedAt: r.updated_at
+    }));
+  }
+
+  upsertMonthlyEvent(rawDate, input = {}) {
+    if (typeof rawDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) {
+      throw new ValidationError('Invalid eventDate', ['eventDate must be YYYY-MM-DD']);
+    }
+    const eventType = input.eventType;
+    if (!VALID_EXAM_TYPES.has(eventType)) {
+      throw new ValidationError('Invalid eventType', [
+        'eventType must be one of FULL, COLLEGE, KTM'
+      ]);
+    }
+    const defaultLabel =
+      eventType === 'COLLEGE' ? 'SH CĐ' : eventType === 'KTM' ? 'KTM' : 'SH ST';
+    const label =
+      typeof input.label === 'string' && input.label.trim().length > 0
+        ? input.label.trim().slice(0, 30)
+        : defaultLabel;
+    const note = typeof input.note === 'string' ? input.note.trim().slice(0, 200) : '';
+    const now = new Date().toISOString();
+
+    this.db
+      .prepare(
+        `INSERT INTO monthly_events (event_date, event_type, label, note, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (event_date)
+         DO UPDATE SET event_type = excluded.event_type, label = excluded.label, note = excluded.note, updated_at = excluded.updated_at`
+      )
+      .run(rawDate, eventType, label, note, now);
+
+    // If the week containing this date already exists in `weeks`, immediately sync its label & required staff!
+    const weekStart = normalizeWeekStart(rawDate);
+    const existingWeek = this.db
+      .prepare('SELECT week_start FROM weeks WHERE week_start = ?')
+      .get(weekStart);
+    if (existingWeek) {
+      const dates = getWeekDates(weekStart);
+      const dayIndex = dates.indexOf(rawDate);
+      if (dayIndex >= 0) {
+        this.setExamDay(weekStart, { dayIndex, enabled: true, examType: eventType, label });
+      }
+    }
+
+    return {
+      event: { eventDate: rawDate, eventType, label, note, updatedAt: now },
+      events: this.listMonthlyEvents({ month: rawDate.slice(0, 7) })
+    };
+  }
+
+  deleteMonthlyEvent(rawDate) {
+    if (typeof rawDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) {
+      throw new ValidationError('Invalid eventDate', ['eventDate must be YYYY-MM-DD']);
+    }
+    this.db.prepare('DELETE FROM monthly_events WHERE event_date = ?').run(rawDate);
+
+    // If the week containing this date already exists in `weeks`, clear its exam label
+    const weekStart = normalizeWeekStart(rawDate);
+    const existingWeek = this.db
+      .prepare('SELECT week_start FROM weeks WHERE week_start = ?')
+      .get(weekStart);
+    if (existingWeek) {
+      const dates = getWeekDates(weekStart);
+      const dayIndex = dates.indexOf(rawDate);
+      if (dayIndex >= 0) {
+        this.setExamDay(weekStart, { dayIndex, enabled: false });
+      }
+    }
+
+    return {
+      deleted: true,
+      eventDate: rawDate,
+      events: this.listMonthlyEvents({ month: rawDate.slice(0, 7) })
     };
   }
 

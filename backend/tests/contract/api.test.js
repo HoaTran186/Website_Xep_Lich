@@ -707,3 +707,45 @@ test('Contract FR-023 & FR-024: Undo restores cleared week 100%, and JSON Backup
     assert.deepEqual(afterRestore.evaluation.dailyDayActiveCounts, beforeDayCounts);
   });
 });
+
+test('Contract FR-025: Pre-scheduled monthly_events (SH ST / SH CĐ / KTM) automatically apply labels and required WORK cells when opening future weeks', async () => {
+  await withTestServer(async (baseUrl) => {
+    // 1. Pre-schedule 2027-04-07 (Wednesday = day 2 of week 2027-04-05) as KTM and 2027-04-09 (Friday = day 4) as SH ST
+    const putKtm = await fetch(`${baseUrl}/api/monthly-events/2027-04-07`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ eventType: 'KTM', label: 'KTM' })
+    });
+    assert.equal(putKtm.status, 200);
+
+    const putSh = await fetch(`${baseUrl}/api/monthly-events/2027-04-09`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ eventType: 'FULL', label: 'SH ST' })
+    });
+    assert.equal(putSh.status, 200);
+
+    // 2. Open brand-new future week 2027-04-05 -> labels & required staff auto-applied!
+    const weekRes = await (await fetch(`${baseUrl}/api/weeks/2027-04-05`)).json();
+    assert.equal(weekRes.meta.dayLabels['2'], 'KTM');
+    assert.equal(weekRes.meta.dayLabels['4'], 'SH ST');
+    assert.equal(weekRes.meta.examDayTypes['2'], 'KTM');
+    assert.equal(weekRes.meta.examDayTypes['4'], 'FULL');
+    assert.equal(weekRes.evaluation.dailyDayActiveCounts[2], 29);
+    assert.equal(weekRes.evaluation.dailyDayActiveCounts[4], 29);
+
+    const diepThuy = weekRes.employees.find((e) => e.fullName === 'Diệp/Thúy');
+    // Diệp/Thúy auto-scheduled on KTM (day 2), SH ST (day 4), AND prep days (day 1 & day 3)
+    assert.equal(weekRes.dayGrid[diepThuy.id]['1'].status, 'WORK');
+    assert.equal(weekRes.dayGrid[diepThuy.id]['2'].status, 'WORK');
+    assert.equal(weekRes.dayGrid[diepThuy.id]['3'].status, 'WORK');
+    assert.equal(weekRes.dayGrid[diepThuy.id]['4'].status, 'WORK');
+
+    // 3. Delete 2027-04-07 event -> monthly list shrinks to 1
+    const delRes = await (
+      await fetch(`${baseUrl}/api/monthly-events/2027-04-07`, { method: 'DELETE' })
+    ).json();
+    assert.equal(delRes.deleted, true);
+    assert.equal(delRes.events.length, 1);
+  });
+});

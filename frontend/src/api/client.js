@@ -142,3 +142,21 @@ export function updateGroup(code, payload) {
     body: JSON.stringify(payload)
   });
 }
+
+export function fetchMonthlyEvents(month = null) {
+  const qs = month ? `?month=${encodeURIComponent(month)}` : '';
+  return request(`/monthly-events${qs}`);
+}
+
+export function saveMonthlyEvent(date, payload) {
+  return request(`/monthly-events/${encodeURIComponent(date)}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload)
+  });
+}
+
+export function deleteMonthlyEvent(date) {
+  return request(`/monthly-events/${encodeURIComponent(date)}`, {
+    method: 'DELETE'
+  });
+}

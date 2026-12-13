@@ -221,6 +221,34 @@ export function createApp({ repository, frontendDistDir = DEFAULT_FRONTEND_DIST 
     }
   });
 
+  // FR-025: Monthly Event Calendar (pre-scheduled Sát hạch / SH CĐ / KTM)
+  app.get('/api/monthly-events', (req, res, next) => {
+    try {
+      const month = typeof req.query.month === 'string' ? req.query.month : null;
+      res.json({ events: repository.listMonthlyEvents({ month }) });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.put('/api/monthly-events/:date', (req, res, next) => {
+    try {
+      const result = repository.upsertMonthlyEvent(req.params.date, req.body || {});
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.delete('/api/monthly-events/:date', (req, res, next) => {
+    try {
+      const result = repository.deleteMonthlyEvent(req.params.date);
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
   // FR-024: Full JSON Backup & Restore
   app.get('/api/backup/export', (_req, res, next) => {
     try {

@@ -10,7 +10,8 @@ import {
   undoWeekAction,
   restoreFullBackup,
   updateGroup,
-  updateEmployee
+  updateEmployee,
+  fetchMonthlyEvents
 } from './api/client.js';
 import { DEPARTMENT_GROUPS } from './constants/groups.js';
 import TopBar from './components/TopBar.jsx';
@@ -20,6 +21,7 @@ import ScheduleTable from './components/ScheduleTable.jsx';
 import AutoScheduleModal from './components/AutoScheduleModal.jsx';
 import EmployeeModal from './components/EmployeeModal.jsx';
 import ConstraintModal from './components/ConstraintModal.jsx';
+import MonthlyEventsModal from './components/MonthlyEventsModal.jsx';
 
 const SAMPLE_WEEK_START = '2026-12-07';
 
@@ -47,6 +49,8 @@ export default function App() {
 
   const [autoModalOpen, setAutoModalOpen] = useState(false);
   const [constraintModalOpen, setConstraintModalOpen] = useState(false);
+  const [monthlyEventsModalOpen, setMonthlyEventsModalOpen] = useState(false);
+  const [monthlyEventsMap, setMonthlyEventsMap] = useState({});
   const [employeeModal, setEmployeeModal] = useState({ open: false, employeeId: null });
   const [exportingPdf, setExportingPdf] = useState(false);
 
@@ -76,9 +80,23 @@ export default function App() {
     [showToast]
   );
 
+  const loadMonthlyEvents = useCallback(async () => {
+    try {
+      const res = await fetchMonthlyEvents();
+      const map = {};
+      for (const ev of res.events || []) {
+        map[ev.eventDate] = ev;
+      }
+      setMonthlyEventsMap(map);
+    } catch {
+      // Non-blocking indicator fetch
+    }
+  }, []);
+
   useEffect(() => {
     loadWeek(SAMPLE_WEEK_START);
-  }, [loadWeek]);
+    loadMonthlyEvents();
+  }, [loadWeek, loadMonthlyEvents]);
 
   const handleBatchCellChange = useCallback(
     async (updates) => {
@@ -492,7 +510,9 @@ export default function App() {
           employees={roster?.employees || []}
           weekStart={weekStart}
           dates={roster?.dates || []}
+          monthlyEvents={monthlyEventsMap}
           onPickDate={(d) => loadWeek(d)}
+          onOpenMonthlyEvents={() => setMonthlyEventsModalOpen(true)}
           onFocusEmployee={handleFocusEmployee}
         />
 
@@ -588,6 +608,17 @@ export default function App() {
         onRenameGroup={handleRenameGroup}
         onClose={() => setEmployeeModal({ open: false, employeeId: null })}
         onChanged={() => loadWeek(weekStart)}
+      />
+
+      <MonthlyEventsModal
+        open={monthlyEventsModalOpen}
+        initialMonth={weekStart?.slice(0, 7)}
+        onClose={() => setMonthlyEventsModalOpen(false)}
+        onChanged={() => {
+          loadMonthlyEvents();
+          loadWeek(weekStart);
+        }}
+        onJumpToDate={(isoDate) => loadWeek(isoDate)}
       />
     </div>
   );

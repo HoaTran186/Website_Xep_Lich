@@ -18,7 +18,9 @@ export default function SummaryPanel({
   employees,
   weekStart,
   dates,
+  monthlyEvents,
   onPickDate,
+  onOpenMonthlyEvents,
   onFocusEmployee
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -169,7 +171,13 @@ export default function SummaryPanel({
         </button>
         </div>
 
-        <MiniCalendar weekStart={weekStart} dates={dates} onPickDate={onPickDate} />
+        <MiniCalendar
+          weekStart={weekStart}
+          dates={dates}
+          monthlyEvents={monthlyEvents}
+          onPickDate={onPickDate}
+          onOpenMonthlyEvents={onOpenMonthlyEvents}
+        />
       </div>
 
       {expanded && (

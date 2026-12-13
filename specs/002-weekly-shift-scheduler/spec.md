@@ -167,6 +167,7 @@ Người quản lý có thể mở ngăn/màn hình **Quản lý nhân viên** �
   - UI MUST expose both a 1-click **✨ Tự xếp** button directly on each group header row and a **Phạm vi xếp lịch Ca ngày** group selector inside `AutoScheduleModal`.
 - **FR-023**: System MUST automatically capture a SQLite snapshot (`week_snapshots`, up to 15 per week) before destructive or bulk week operations (`clearWeekShifts`, `autoGenerateWeek`, `copyFromWeek`) and provide `POST /api/weeks/:weekStart/undo` + a 1-click **Hoàn tác** button (in both `TopBar` and the post-clear toast) to restore the previous week state cleanly.
 - **FR-024**: System MUST provide full JSON backup & restore (`GET /api/backup/export`, `POST /api/backup/restore`) covering `department_groups`, `employees`, `off_day_constraints`, `weeks`, and `shift_assignments`, accessible via **Sao lưu** and **Khôi phục** buttons in `TopBar`.
+- **FR-025**: System MUST support a **Monthly Event Calendar Planner** (`monthly_events` table + `GET/PUT/DELETE /api/monthly-events`) allowing administrators to pre-schedule `SH ST` (`FULL`), `SH CĐ` (`COLLEGE`), and `KTM` dates across an entire month in advance; whenever any week containing those dates is opened, initialized, or auto-scheduled, the system MUST automatically apply the corresponding day labels and pre-fill `WORK` for all required personnel (including `Diệp/Thúy` on the preceding day).
 
 ### Key Entities *(include if feature involves data)*
 

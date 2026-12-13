@@ -185,3 +185,11 @@ description: "Task list for feature 002-weekly-shift-scheduler"
 - [X] T071 Add `week_snapshots` table, auto-snapshot hooks, `undoLastWeekAction`, `exportFullBackup`, `importFullBackup`, and REST endpoints in `backend/src/`
 - [X] T072 Add **Hoàn tác**, **Sao lưu**, **Khôi phục** buttons in `TopBar.jsx` and inline toast Undo button in `App.jsx`
 - [X] T073 Add FR-023 & FR-024 contract tests, rebuild frontend, and restart server
+
+---
+
+## Phase 20: Monthly Event Calendar Planner (FR-025)
+
+- [X] T074 Add `monthly_events` table, auto-merge/pre-fill hooks in `repository.js`, and `GET/PUT/DELETE /api/monthly-events` endpoints in `backend/src/`
+- [X] T075 Build `MonthlyEventsModal.jsx` and add `+ SH/KTM` trigger + event dots on `MiniCalendar.jsx`
+- [X] T076 Add FR-025 contract test, rebuild frontend, and restart server
