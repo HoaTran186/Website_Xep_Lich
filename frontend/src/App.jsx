@@ -7,7 +7,10 @@ import {
   autoGenerateWeek,
   copyFromWeek,
   clearWeekShifts,
-  updateGroup
+  undoWeekAction,
+  restoreFullBackup,
+  updateGroup,
+  updateEmployee
 } from './api/client.js';
 import { DEPARTMENT_GROUPS } from './constants/groups.js';
 import TopBar from './components/TopBar.jsx';
@@ -47,13 +50,13 @@ export default function App() {
   const [employeeModal, setEmployeeModal] = useState({ open: false, employeeId: null });
   const [exportingPdf, setExportingPdf] = useState(false);
 
-  const showToast = useCallback((type, message) => {
-    setToast({ type, message, id: Date.now() });
+  const showToast = useCallback((type, message, action = null) => {
+    setToast({ type, message, action, id: Date.now() });
   }, []);
 
   useEffect(() => {
     if (!toast) return;
-    const timer = setTimeout(() => setToast(null), 4000);
+    const timer = setTimeout(() => setToast(null), toast.action ? 7000 : 4000);
     return () => clearTimeout(timer);
   }, [toast]);
 
@@ -264,6 +267,22 @@ export default function App() {
     }
   };
 
+  const handleUpdateEmployeeNb = useCallback(
+    async (emp, nextInitialNb) => {
+      try {
+        await updateEmployee(emp.id, { initialNbBalance: nextInitialNb });
+        await loadWeek(weekStart);
+        showToast(
+          'ok',
+          `Đã cập nhật Quỹ Nghỉ bù (NB) tồn ban đầu của ${emp.fullName} thành ${nextInitialNb} ngày.`
+        );
+      } catch (err) {
+        showToast('error', `Không thể cập nhật Quỹ NB: ${err.message}`);
+      }
+    },
+    [loadWeek, weekStart, showToast]
+  );
+
   const handleRenameGroup = useCallback(
     async (code, payload) => {
       try {
@@ -281,6 +300,65 @@ export default function App() {
     [showToast]
   );
 
+  const handleUndoWeek = useCallback(async () => {
+    if (!roster) return;
+    setBusy(true);
+    try {
+      const restored = await undoWeekAction(roster.weekStart);
+      setRoster(restored);
+      showToast('ok', `Đã hoàn tác về trạng thái "${restored.restoredFrom || 'trước đó'}".`);
+    } catch (err) {
+      showToast('error', `Không thể hoàn tác: ${err.message}`);
+    } finally {
+      setBusy(false);
+    }
+  }, [roster, showToast]);
+
+  const handleExportBackup = async () => {
+    try {
+      const res = await fetch('/api/backup/export');
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      const stamp = new Date().toISOString().slice(0, 10);
+      link.href = url;
+      link.download = `Sao_Luu_Lich_Truc_${stamp}.json`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      showToast('ok', `Đã tải xuống file sao lưu Sao_Luu_Lich_Truc_${stamp}.json`);
+    } catch (err) {
+      showToast('error', `Không thể sao lưu: ${err.message}`);
+    }
+  };
+
+  const handleImportBackup = async (file) => {
+    if (
+      !window.confirm(
+        `Khôi phục toàn bộ dữ liệu từ file "${file.name}"? Dữ liệu hiện tại sẽ được thay thế bằng bản sao lưu này.`
+      )
+    ) {
+      return;
+    }
+    setBusy(true);
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const res = await restoreFullBackup(parsed);
+      await loadWeek(weekStart);
+      showToast(
+        'ok',
+        `Đã khôi phục thành công (${res.counts?.employees || 0} NV, ${res.counts?.weeks || 0} tuần, ${res.counts?.shiftAssignments || 0} ô lịch).`
+      );
+    } catch (err) {
+      showToast('error', `Không thể khôi phục file sao lưu: ${err.message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleClearWeek = async () => {
     if (!roster) return;
     if (!window.confirm(`Xóa trắng toàn bộ ô lịch của tuần ${roster.weekStart}?`)) {
@@ -290,7 +368,10 @@ export default function App() {
     try {
       const updated = await clearWeekShifts(roster.weekStart);
       setRoster(updated);
-      showToast('ok', 'Đã xóa trắng ô lịch tuần này.');
+      showToast('ok', 'Đã xóa trắng ô lịch tuần này.', {
+        label: '↩ Hoàn tác ngay',
+        onClick: handleUndoWeek
+      });
     } catch (err) {
       showToast('error', err.message);
     } finally {
@@ -368,6 +449,8 @@ export default function App() {
         employeeCount={roster?.employees?.length || 0}
         constraintCount={roster?.constraints?.length || 0}
         pairConflictCount={roster?.evaluation?.stats?.pairConflictCount || 0}
+        undoCount={roster?.undoCount || 0}
+        lastUndoLabel={roster?.lastUndoLabel || null}
         loading={loading || busy}
         onPrevWeek={() => loadWeek(addDaysIso(weekStart, -7))}
         onNextWeek={() => loadWeek(addDaysIso(weekStart, 7))}
@@ -378,12 +461,28 @@ export default function App() {
         onOpenConstraints={() => setConstraintModalOpen(true)}
         onExportPdf={handleExportPdf}
         exportingPdf={exportingPdf}
+        onUndoWeek={handleUndoWeek}
+        onExportBackup={handleExportBackup}
+        onImportBackup={handleImportBackup}
         onClearWeek={handleClearWeek}
       />
 
       {toast && (
         <div className={`toast toast-${toast.type} no-print`}>
-          {toast.message}
+          <span>{toast.message}</span>
+          {toast.action && (
+            <button
+              type="button"
+              className="toast-action-btn"
+              onClick={() => {
+                const fn = toast.action.onClick;
+                setToast(null);
+                fn?.();
+              }}
+            >
+              {toast.action.label}
+            </button>
+          )}
         </div>
       )}
 
@@ -455,6 +554,7 @@ export default function App() {
             onEditEmployee={(empId) => setEmployeeModal({ open: true, employeeId: empId })}
             onRenameGroup={handleRenameGroup}
             onAutoGenerateGroup={handleAutoGenerateGroup}
+            onUpdateEmployeeNb={handleUpdateEmployeeNb}
             onNotify={showToast}
             onBlockedAction={(msg) => showToast('error', msg)}
           />

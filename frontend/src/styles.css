@@ -2391,6 +2391,32 @@ body {
   }
 }
 
+.toast-action-btn {
+  margin-left: 10px;
+  padding: 3px 9px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.toast-action-btn:hover {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+.nb-cell-editable {
+  cursor: pointer;
+}
+
+.nb-cell-editable:hover {
+  background: #eff6ff !important;
+  outline: 1.5px solid #93c5fd;
+  outline-offset: -1.5px;
+}
+
 /* === Responsive === */
 @media (max-width: 1200px) {
   .kpi-grid,

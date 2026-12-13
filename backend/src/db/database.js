@@ -84,6 +84,17 @@ export function createDatabase(dbPath = ':memory:') {
       updated_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS week_snapshots (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      week_start TEXT NOT NULL,
+      action_label TEXT NOT NULL,
+      snapshot_json TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_snapshots_week_id
+      ON week_snapshots (week_start, id DESC);
+
     CREATE INDEX IF NOT EXISTS idx_assignments_week_type
       ON shift_assignments (week_start, shift_type);
     CREATE INDEX IF NOT EXISTS idx_assignments_emp_week

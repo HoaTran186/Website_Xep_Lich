@@ -10,7 +10,7 @@ const DEFAULT_FRONTEND_DIST = path.resolve(__dirname, '../../frontend/dist');
 
 export function createApp({ repository, frontendDistDir = DEFAULT_FRONTEND_DIST }) {
   const app = express();
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '10mb' }));
 
   // Simple CORS support for local dev tools
   app.use((req, res, next) => {
@@ -206,6 +206,41 @@ export function createApp({ repository, frontendDistDir = DEFAULT_FRONTEND_DIST 
     try {
       const roster = repository.clearWeekShifts(req.params.weekStart);
       res.json(roster);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // FR-023: Undo last bulk week action (clear, auto-generate, copy-from)
+  app.post('/api/weeks/:weekStart/undo', (req, res, next) => {
+    try {
+      const roster = repository.undoLastWeekAction(req.params.weekStart);
+      res.json(roster);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // FR-024: Full JSON Backup & Restore
+  app.get('/api/backup/export', (_req, res, next) => {
+    try {
+      const backup = repository.exportFullBackup();
+      const dateStamp = new Date().toISOString().slice(0, 10);
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="Sao_Luu_Lich_Truc_${dateStamp}.json"`
+      );
+      res.send(JSON.stringify(backup, null, 2));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/backup/restore', (req, res, next) => {
+    try {
+      const result = repository.importFullBackup(req.body);
+      res.json(result);
     } catch (err) {
       next(err);
     }

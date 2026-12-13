@@ -792,10 +792,21 @@ export class ScheduleRepository {
       examDayTypes
     });
 
+    const undoMeta = this.db
+      .prepare(
+        `SELECT COUNT(*) AS cnt,
+                (SELECT action_label FROM week_snapshots WHERE week_start = ? ORDER BY id DESC LIMIT 1) AS last_label
+         FROM week_snapshots
+         WHERE week_start = ?`
+      )
+      .get(weekStart, weekStart);
+
     return {
       weekStart,
       dates,
       exists: Boolean(weekRow),
+      undoCount: Number(undoMeta?.cnt || 0),
+      lastUndoLabel: undoMeta?.last_label || null,
       meta: {
         ...meta,
         examDays,
@@ -1076,6 +1087,7 @@ export class ScheduleRepository {
     const constraints = this.listConstraints({ includeInactive: false });
 
     this.ensureWeek(weekStart);
+    this._saveWeekSnapshot(weekStart, 'Trước khi tự động xếp lịch');
     const weekRow = this.db
       .prepare('SELECT day_labels_json, night_shift_target FROM weeks WHERE week_start = ?')
       .get(weekStart);
@@ -1219,9 +1231,10 @@ export class ScheduleRepository {
     }
 
     const now = new Date().toISOString();
+    this.ensureWeek(targetWeekStart);
+    this._saveWeekSnapshot(targetWeekStart, `Trước khi chép từ tuần ${sourceWeekStart}`);
     this.db.exec('BEGIN');
     try {
-      this.ensureWeek(targetWeekStart);
       if (sourceWeek) {
         this.db
           .prepare(
@@ -1261,6 +1274,7 @@ export class ScheduleRepository {
 
   clearWeekShifts(rawWeekStart) {
     const weekStart = this.ensureWeek(rawWeekStart, { seedDefaults: false });
+    this._saveWeekSnapshot(weekStart, 'Trước khi xóa trắng tuần');
     this.db.exec('BEGIN');
     try {
       this.db.prepare('DELETE FROM shift_assignments WHERE week_start = ?').run(weekStart);
@@ -1274,5 +1288,312 @@ export class ScheduleRepository {
       throw err;
     }
     return this.getWeekRoster(weekStart);
+  }
+
+  _saveWeekSnapshot(weekStart, actionLabel) {
+    const weekRow = this.db
+      .prepare('SELECT day_labels_json, night_shift_target, notes FROM weeks WHERE week_start = ?')
+      .get(weekStart);
+    const assignments = this.db
+      .prepare(
+        `SELECT employee_id, day_index, shift_type, status, custom_label
+         FROM shift_assignments
+         WHERE week_start = ?`
+      )
+      .all(weekStart)
+      .map((r) => ({
+        employeeId: Number(r.employee_id),
+        dayIndex: Number(r.day_index),
+        shiftType: r.shift_type,
+        status: r.status,
+        customLabel: r.custom_label ?? null
+      }));
+
+    const payload = {
+      meta: weekRow
+        ? {
+            dayLabelsJson: weekRow.day_labels_json || '{}',
+            nightShiftTarget: Number(weekRow.night_shift_target ?? 2),
+            notes: weekRow.notes || ''
+          }
+        : {
+            dayLabelsJson: '{}',
+            nightShiftTarget: 2,
+            notes: ''
+          },
+      assignments
+    };
+
+    this.db
+      .prepare(
+        `INSERT INTO week_snapshots (week_start, action_label, snapshot_json, created_at)
+         VALUES (?, ?, ?, ?)`
+      )
+      .run(weekStart, actionLabel, JSON.stringify(payload), new Date().toISOString());
+
+    // Keep at most 15 most recent snapshots per week
+    this.db
+      .prepare(
+        `DELETE FROM week_snapshots
+         WHERE week_start = ?
+           AND id NOT IN (
+             SELECT id FROM week_snapshots
+             WHERE week_start = ?
+             ORDER BY id DESC
+             LIMIT 15
+           )`
+      )
+      .run(weekStart, weekStart);
+  }
+
+  undoLastWeekAction(rawWeekStart) {
+    const weekStart = normalizeWeekStart(rawWeekStart);
+    const snap = this.db
+      .prepare(
+        `SELECT id, action_label, snapshot_json, created_at
+         FROM week_snapshots
+         WHERE week_start = ?
+         ORDER BY id DESC
+         LIMIT 1`
+      )
+      .get(weekStart);
+    if (!snap) {
+      throw new NotFoundError(`Không còn bản lịch trước đó để hoàn tác cho tuần ${weekStart}`);
+    }
+
+    let parsed;
+    try {
+      parsed = JSON.parse(snap.snapshot_json);
+    } catch {
+      throw new ValidationError('Invalid snapshot payload', ['Snapshot data is corrupted']);
+    }
+
+    const now = new Date().toISOString();
+    this.ensureWeek(weekStart, { seedDefaults: false });
+    this.db.exec('BEGIN');
+    try {
+      if (parsed.meta) {
+        this.db
+          .prepare(
+            `UPDATE weeks
+             SET day_labels_json = ?, night_shift_target = ?, notes = ?, updated_at = ?
+             WHERE week_start = ?`
+          )
+          .run(
+            parsed.meta.dayLabelsJson || '{}',
+            Number(parsed.meta.nightShiftTarget ?? 2),
+            parsed.meta.notes || '',
+            now,
+            weekStart
+          );
+      }
+      this.db.prepare('DELETE FROM shift_assignments WHERE week_start = ?').run(weekStart);
+      const validEmpIds = new Set(
+        this.db
+          .prepare('SELECT id FROM employees')
+          .all()
+          .map((r) => Number(r.id))
+      );
+      const insertStmt = this.db.prepare(
+        `INSERT INTO shift_assignments
+         (week_start, employee_id, day_index, shift_type, status, custom_label)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      );
+      for (const a of parsed.assignments || []) {
+        if (!validEmpIds.has(Number(a.employeeId))) continue;
+        insertStmt.run(
+          weekStart,
+          Number(a.employeeId),
+          Number(a.dayIndex),
+          a.shiftType,
+          a.status,
+          a.customLabel ?? null
+        );
+      }
+      this.db.prepare('DELETE FROM week_snapshots WHERE id = ?').run(snap.id);
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+
+    return {
+      ...this.getWeekRoster(weekStart),
+      restoredFrom: snap.action_label,
+      restoredAt: snap.created_at
+    };
+  }
+
+  exportFullBackup() {
+    const departmentGroups = this.db
+      .prepare('SELECT * FROM department_groups ORDER BY display_order ASC')
+      .all();
+    const employees = this.db
+      .prepare('SELECT * FROM employees ORDER BY id ASC')
+      .all();
+    const constraints = this.db
+      .prepare('SELECT * FROM off_day_constraints ORDER BY id ASC')
+      .all();
+    const weeks = this.db
+      .prepare('SELECT * FROM weeks ORDER BY week_start ASC')
+      .all();
+    const shiftAssignments = this.db
+      .prepare('SELECT * FROM shift_assignments ORDER BY week_start ASC, employee_id ASC, day_index ASC')
+      .all();
+
+    return {
+      app: 'Website_Xep_Lich',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      data: {
+        departmentGroups,
+        employees,
+        constraints,
+        weeks,
+        shiftAssignments
+      }
+    };
+  }
+
+  importFullBackup(backup) {
+    if (!backup || typeof backup !== 'object' || !backup.data || typeof backup.data !== 'object') {
+      throw new ValidationError('File sao lưu không hợp lệ', [
+        'Thiếu cấu trúc dữ liệu backup.data'
+      ]);
+    }
+    const {
+      departmentGroups = [],
+      employees = [],
+      constraints = [],
+      weeks = [],
+      shiftAssignments = []
+    } = backup.data;
+
+    if (!Array.isArray(employees) || !Array.isArray(weeks) || !Array.isArray(shiftAssignments)) {
+      throw new ValidationError('File sao lưu không hợp lệ', [
+        'employees, weeks và shiftAssignments phải là danh sách hợp lệ'
+      ]);
+    }
+
+    this.db.exec('PRAGMA foreign_keys = OFF;');
+    this.db.exec('BEGIN');
+    try {
+      this.db.exec('DELETE FROM shift_assignments;');
+      this.db.exec('DELETE FROM off_day_constraints;');
+      this.db.exec('DELETE FROM week_snapshots;');
+      this.db.exec('DELETE FROM weeks;');
+      this.db.exec('DELETE FROM employees;');
+      if (Array.isArray(departmentGroups) && departmentGroups.length > 0) {
+        this.db.exec('DELETE FROM department_groups;');
+        const insGrp = this.db.prepare(
+          `INSERT INTO department_groups
+           (code, label, short_label, description, allows_dat, display_order, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`
+        );
+        for (const g of departmentGroups) {
+          insGrp.run(
+            g.code,
+            g.label,
+            g.short_label ?? g.shortLabel ?? g.label,
+            g.description || '',
+            Number(g.allows_dat ?? g.allowsDat ? 1 : 0),
+            Number(g.display_order ?? g.order ?? 1),
+            g.updated_at || new Date().toISOString()
+          );
+        }
+      }
+
+      const insEmp = this.db.prepare(
+        `INSERT INTO employees
+         (id, full_name, short_name, display_order, department_group, can_work_day, can_work_night, can_do_dat, target_day_shifts, initial_nb_balance, annual_leave_quota, initial_leave_used, required_on_college_exam, default_full_night, fixed_off_day, active, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+      for (const e of employees) {
+        insEmp.run(
+          Number(e.id),
+          e.full_name,
+          e.short_name,
+          Number(e.display_order ?? 100),
+          e.department_group || 'NV_VAN_PHONG',
+          Number(e.can_work_day ?? 1),
+          Number(e.can_work_night ?? 0),
+          Number(e.can_do_dat ?? 0),
+          Number(e.target_day_shifts ?? 6),
+          Number(e.initial_nb_balance ?? 0),
+          Number(e.annual_leave_quota ?? 13),
+          Number(e.initial_leave_used ?? 0),
+          Number(e.required_on_college_exam ?? 0),
+          Number(e.default_full_night ?? 0),
+          e.fixed_off_day === null || e.fixed_off_day === undefined ? null : Number(e.fixed_off_day),
+          Number(e.active ?? 1),
+          e.created_at || new Date().toISOString()
+        );
+      }
+
+      const insCon = this.db.prepare(
+        `INSERT INTO off_day_constraints
+         (id, employee_a_id, employee_b_id, rule_type, note, active, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      );
+      for (const c of constraints) {
+        insCon.run(
+          Number(c.id),
+          Number(c.employee_a_id),
+          Number(c.employee_b_id),
+          c.rule_type || 'NO_SAME_DAY_OFF',
+          c.note || '',
+          Number(c.active ?? 1),
+          c.created_at || new Date().toISOString()
+        );
+      }
+
+      const insWeek = this.db.prepare(
+        `INSERT INTO weeks (week_start, day_labels_json, night_shift_target, notes, updated_at)
+         VALUES (?, ?, ?, ?, ?)`
+      );
+      for (const w of weeks) {
+        insWeek.run(
+          w.week_start,
+          w.day_labels_json || '{}',
+          Number(w.night_shift_target ?? 2),
+          w.notes || '',
+          w.updated_at || new Date().toISOString()
+        );
+      }
+
+      const insShift = this.db.prepare(
+        `INSERT INTO shift_assignments
+         (week_start, employee_id, day_index, shift_type, status, custom_label)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      );
+      for (const s of shiftAssignments) {
+        insShift.run(
+          s.week_start,
+          Number(s.employee_id),
+          Number(s.day_index),
+          s.shift_type,
+          s.status,
+          s.custom_label ?? null
+        );
+      }
+
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    } finally {
+      this.db.exec('PRAGMA foreign_keys = ON;');
+    }
+
+    return {
+      restored: true,
+      counts: {
+        departmentGroups: departmentGroups.length,
+        employees: employees.length,
+        constraints: constraints.length,
+        weeks: weeks.length,
+        shiftAssignments: shiftAssignments.length
+      }
+    };
   }
 }

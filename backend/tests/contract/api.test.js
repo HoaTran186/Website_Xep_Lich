@@ -662,3 +662,48 @@ test('Contract FR-022: POST /api/weeks/:weekStart/auto-generate with targetGroup
     assert.equal(badRes.status, 400);
   });
 });
+
+test('Contract FR-023 & FR-024: Undo restores cleared week 100%, and JSON Backup/Restore restores full database state', async () => {
+  await withTestServer(async (baseUrl) => {
+    // 1. Export full JSON backup of initial seeded state
+    const exportRes = await fetch(`${baseUrl}/api/backup/export`);
+    assert.equal(exportRes.status, 200);
+    const backup = await exportRes.json();
+    assert.equal(backup.version, 1);
+    assert.equal(backup.data.employees.length, 33);
+    assert.ok(backup.data.shiftAssignments.length > 100);
+
+    // 2. Verify sample week 2026-12-07 before clearing
+    const beforeClear = await (await fetch(`${baseUrl}/api/weeks/${SAMPLE_WEEK_START}`)).json();
+    const beforeDayCounts = [...beforeClear.evaluation.dailyDayActiveCounts];
+    assert.ok(beforeDayCounts[0] > 20);
+
+    // 3. Clear week -> daily counts drop to only default Vân (1 NV Mon-Sat)
+    const cleared = await (
+      await fetch(`${baseUrl}/api/weeks/${SAMPLE_WEEK_START}/shifts`, { method: 'DELETE' })
+    ).json();
+    assert.equal(cleared.undoCount, 1);
+    assert.equal(cleared.evaluation.dailyDayActiveCounts[0], 1);
+
+    // 4. Undo immediately restores 100% of original shifts
+    const undone = await (
+      await fetch(`${baseUrl}/api/weeks/${SAMPLE_WEEK_START}/undo`, { method: 'POST' })
+    ).json();
+    assert.deepEqual(undone.evaluation.dailyDayActiveCounts, beforeDayCounts);
+    assert.equal(undone.undoCount, 0);
+
+    // 5. Clear again, then restore from JSON backup -> restores 100% cleanly
+    await fetch(`${baseUrl}/api/weeks/${SAMPLE_WEEK_START}/shifts`, { method: 'DELETE' });
+    const restoreRes = await fetch(`${baseUrl}/api/backup/restore`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(backup)
+    });
+    assert.equal(restoreRes.status, 200);
+    const restoreBody = await restoreRes.json();
+    assert.equal(restoreBody.restored, true);
+
+    const afterRestore = await (await fetch(`${baseUrl}/api/weeks/${SAMPLE_WEEK_START}`)).json();
+    assert.deepEqual(afterRestore.evaluation.dailyDayActiveCounts, beforeDayCounts);
+  });
+});

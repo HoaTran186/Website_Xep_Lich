@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import {
   CalendarDays,
   ChevronLeft,
@@ -9,7 +9,10 @@ import {
   ShieldAlert,
   FileDown,
   Printer,
-  Trash2
+  Trash2,
+  Undo2,
+  Download,
+  Upload
 } from 'lucide-react';
 
 function formatVnDate(isoDate) {
@@ -24,6 +27,8 @@ export default function TopBar({
   employeeCount,
   constraintCount = 0,
   pairConflictCount = 0,
+  undoCount = 0,
+  lastUndoLabel = null,
   loading,
   onPrevWeek,
   onNextWeek,
@@ -34,8 +39,12 @@ export default function TopBar({
   onOpenConstraints,
   onExportPdf,
   exportingPdf = false,
+  onUndoWeek,
+  onExportBackup,
+  onImportBackup,
   onClearWeek
 }) {
+  const fileInputRef = useRef(null);
   const rangeLabel =
     dates && dates.length === 7
       ? `${formatVnDate(dates[0])} – ${formatVnDate(dates[6])}`
@@ -148,6 +157,54 @@ export default function TopBar({
         >
           <Printer size={15} />
         </button>
+
+        <button
+          type="button"
+          className="btn btn-outline"
+          onClick={onUndoWeek}
+          disabled={loading || undoCount === 0}
+          title={
+            undoCount > 0
+              ? `Hoàn tác: ${lastUndoLabel || 'Thao tác gần nhất'} (còn ${undoCount} bước lưu)`
+              : 'Chưa có bản lịch trước đó để hoàn tác trong tuần này'
+          }
+        >
+          <Undo2 size={15} />
+          Hoàn tác{undoCount > 0 ? ` (${undoCount})` : ''}
+        </button>
+
+        <button
+          type="button"
+          className="btn btn-outline"
+          onClick={onExportBackup}
+          disabled={loading}
+          title="Tải file sao lưu (.json) toàn bộ nhân viên, nhóm, ràng buộc và lịch các tuần"
+        >
+          <Download size={15} />
+          Sao lưu
+        </button>
+
+        <button
+          type="button"
+          className="btn btn-outline"
+          onClick={() => fileInputRef.current?.click()}
+          disabled={loading}
+          title="Khôi phục toàn bộ dữ liệu từ file sao lưu (.json)"
+        >
+          <Upload size={15} />
+          Khôi phục
+        </button>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".json,application/json"
+          style={{ display: 'none' }}
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) onImportBackup?.(file);
+            e.target.value = '';
+          }}
+        />
 
         <button
           type="button"

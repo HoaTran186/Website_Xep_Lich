@@ -57,6 +57,7 @@ export default function ScheduleTable({
   onEditEmployee,
   onRenameGroup,
   onAutoGenerateGroup,
+  onUpdateEmployeeNb,
   onNotify,
   onBlockedAction
 }) {
@@ -1177,7 +1178,27 @@ export default function ScheduleTable({
                             {sum.summaryLabel}
                           </td>
 
-                          <td className="nb-cell sticky-c3 no-print-col">
+                          <td
+                            className="nb-cell nb-cell-editable sticky-c3 no-print-col"
+                            onClick={() => {
+                              if (!onUpdateEmployeeNb) return;
+                              const curInit = Number(emp.initialNbBalance ?? 0);
+                              const val = window.prompt(
+                                `Nhập số ngày Nghỉ bù (NB) tồn ban đầu cho ${emp.fullName} (từ -30 đến 60):`,
+                                String(curInit)
+                              );
+                              if (val === null) return;
+                              const num = Number(val.trim());
+                              if (!Number.isInteger(num) || num < -30 || num > 60) {
+                                onBlockedAction?.('Số ngày Nghỉ bù (NB) phải là số nguyên từ -30 đến 60.');
+                                return;
+                              }
+                              if (num !== curInit) {
+                                onUpdateEmployeeNb(emp, num);
+                              }
+                            }}
+                            title={`Bấm để thêm/sửa Quỹ NB tồn ban đầu (hiện tại: ${emp.initialNbBalance ?? 0}) • Đầu tuần: ${sum.openingNb} | Tích: +${sum.earnedNb} | Dùng: -${sum.usedNb} | Cuối tuần: ${sum.closingNb}`}
+                          >
                             <span
                               className={`nb-badge ${
                                 sum.closingNb < 0
@@ -1190,7 +1211,6 @@ export default function ScheduleTable({
                                         ? 'nb-avail'
                                         : 'nb-zero'
                               }`}
-                              title={`Đầu tuần: ${sum.openingNb} | Tích: +${sum.earnedNb} | Dùng: -${sum.usedNb} | Cuối tuần: ${sum.closingNb}`}
                             >
                               {sum.earnedNb > 0
                                 ? `${sum.openingNb}→${sum.closingNb} (+1)`

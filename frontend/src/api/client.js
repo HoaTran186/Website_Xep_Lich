@@ -71,6 +71,19 @@ export function clearWeekShifts(weekStart) {
   });
 }
 
+export function undoWeekAction(weekStart) {
+  return request(`/weeks/${encodeURIComponent(weekStart)}/undo`, {
+    method: 'POST'
+  });
+}
+
+export function restoreFullBackup(backupData) {
+  return request('/backup/restore', {
+    method: 'POST',
+    body: JSON.stringify(backupData)
+  });
+}
+
 export function fetchEmployees(includeInactive = false) {
   return request(`/employees?includeInactive=${includeInactive ? 'true' : 'false'}`);
 }

@@ -177,3 +177,11 @@ description: "Task list for feature 002-weekly-shift-scheduler"
 - [X] T068 Add `targetGroups` scoping, intra-group weekday load balancing, and MRV constraint ordering in `backend/src/domain/auto-scheduler.js` and `backend/src/db/repository.js`
 - [X] T069 Add 1-click **✨ Tự xếp** group header button in `frontend/src/components/ScheduleTable.jsx`, group scope picker in `frontend/src/components/AutoScheduleModal.jsx`, and handler in `frontend/src/App.jsx`
 - [X] T070 Add unit & contract tests for Group 3 (`NV_VAN_PHONG`) auto-scheduling, rebuild frontend, and restart server
+
+---
+
+## Phase 19: Week Snapshot Undo & Full JSON Backup/Restore (FR-023, FR-024)
+
+- [X] T071 Add `week_snapshots` table, auto-snapshot hooks, `undoLastWeekAction`, `exportFullBackup`, `importFullBackup`, and REST endpoints in `backend/src/`
+- [X] T072 Add **Hoàn tác**, **Sao lưu**, **Khôi phục** buttons in `TopBar.jsx` and inline toast Undo button in `App.jsx`
+- [X] T073 Add FR-023 & FR-024 contract tests, rebuild frontend, and restart server

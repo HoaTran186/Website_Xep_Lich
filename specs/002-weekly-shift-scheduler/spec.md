@@ -165,6 +165,8 @@ Người quản lý có thể mở ngăn/màn hình **Quản lý nhân viên** �
   - Only active day employees in `targetGroups` are regenerated; all non-target groups (and Night Shifts when `generateNightShifts: false`) remain untouched while non-target OFF/NB/LEAVE cells are still respected for any cross-group pair constraints.
   - Within each scheduled group (such as Group 3's 13 office staff), the solver MUST balance weekday off-days evenly across Mon–Fri (`groupWeekdayOffLoad`), enforce all active pair constraints (`Mỹ ↔ Châu`, `Trọng Duy ↔ Hữu Hòa`, `Thanh Sơn ↔ Trọng Duy`, plus any user-added pairs) using MRV + degree ordering, keep `Vân` Mon–Sat `WORK` + Sun `OFF`, preserve `LEAVE` (`P`), redeem `NB` credits, and obey all `SH ST` / `SH CĐ` / `KTM` days.
   - UI MUST expose both a 1-click **✨ Tự xếp** button directly on each group header row and a **Phạm vi xếp lịch Ca ngày** group selector inside `AutoScheduleModal`.
+- **FR-023**: System MUST automatically capture a SQLite snapshot (`week_snapshots`, up to 15 per week) before destructive or bulk week operations (`clearWeekShifts`, `autoGenerateWeek`, `copyFromWeek`) and provide `POST /api/weeks/:weekStart/undo` + a 1-click **Hoàn tác** button (in both `TopBar` and the post-clear toast) to restore the previous week state cleanly.
+- **FR-024**: System MUST provide full JSON backup & restore (`GET /api/backup/export`, `POST /api/backup/restore`) covering `department_groups`, `employees`, `off_day_constraints`, `weeks`, and `shift_assignments`, accessible via **Sao lưu** and **Khôi phục** buttons in `TopBar`.
 
 ### Key Entities *(include if feature involves data)*
 
