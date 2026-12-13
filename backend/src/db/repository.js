@@ -1075,19 +1075,39 @@ export class ScheduleRepository {
     const openingNbByEmployee = this.computeOpeningNbBalances(weekStart, employees);
     const constraints = this.listConstraints({ includeInactive: false });
 
+    this.ensureWeek(weekStart);
+    const weekRow = this.db
+      .prepare('SELECT day_labels_json, night_shift_target FROM weeks WHERE week_start = ?')
+      .get(weekStart);
+    const dayLabels = parseDayLabels(weekRow?.day_labels_json);
+
     const nightShiftTarget =
-      options.nightShiftTarget !== undefined ? Number(options.nightShiftTarget) : 2;
+      options.nightShiftTarget !== undefined
+        ? Number(options.nightShiftTarget)
+        : Number(weekRow?.night_shift_target ?? 2);
     if (!Number.isInteger(nightShiftTarget) || nightShiftTarget < 0 || nightShiftTarget > 20) {
       throw new ValidationError('Invalid nightShiftTarget', [
         'nightShiftTarget must be an integer between 0 and 20'
       ]);
     }
 
-    this.ensureWeek(weekStart);
-    const weekRow = this.db
-      .prepare('SELECT day_labels_json FROM weeks WHERE week_start = ?')
-      .get(weekStart);
-    const dayLabels = parseDayLabels(weekRow?.day_labels_json);
+    let targetGroups = null;
+    if (options.targetGroups !== undefined && options.targetGroups !== null) {
+      if (!Array.isArray(options.targetGroups) || options.targetGroups.length === 0) {
+        throw new ValidationError('Invalid targetGroups', [
+          'targetGroups must be a non-empty array of valid department group codes'
+        ]);
+      }
+      const uniqueGroups = [...new Set(options.targetGroups)];
+      for (const code of uniqueGroups) {
+        if (!VALID_DEPARTMENT_GROUPS.has(code)) {
+          throw new ValidationError('Invalid targetGroups', [
+            `Unknown department group '${code}'`
+          ]);
+        }
+      }
+      targetGroups = uniqueGroups;
+    }
 
     let examDayTypes;
     if (options.examDayTypes && typeof options.examDayTypes === 'object') {
@@ -1149,7 +1169,8 @@ export class ScheduleRepository {
         autoUseNb: options.autoUseNb !== false,
         avoidWeekendOff: options.avoidWeekendOff !== false,
         nightShiftTarget,
-        generateNightShifts: options.generateNightShifts !== false
+        generateNightShifts: options.generateNightShifts !== false,
+        targetGroups
       }
     });
 
@@ -1158,8 +1179,18 @@ export class ScheduleRepository {
       nightShiftTarget,
       autoFillExamDays: false
     });
-    const roster =
-      updates.length > 0 ? this.batchUpsertCells(weekStart, updates) : this.getWeekRoster(weekStart);
+    if (updates.length > 0) {
+      this.batchUpsertCells(weekStart, updates);
+    }
+
+    // Even when auto-scheduling a single group (e.g. Group 3 NV_VAN_PHONG),
+    // always ensure required staff from other groups (e.g. GV chạy DAT, GV trong sân, Diệp/Thúy)
+    // are filled to WORK on every Sát hạch (SH ST / SH CĐ) and KTM day in the week!
+    for (const [dayKey, examType] of Object.entries(examDayTypes)) {
+      this._fillWorkForExamDay(weekStart, Number(dayKey), examType);
+    }
+
+    const roster = this.getWeekRoster(weekStart);
 
     return {
       ...roster,

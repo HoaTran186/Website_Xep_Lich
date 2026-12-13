@@ -166,9 +166,16 @@ export default function App() {
       setRoster(result);
       setAutoModalOpen(false);
       const gs = result.generationSummary || {};
+      const activeGroups = result.groups?.length ? result.groups : DEPARTMENT_GROUPS;
+      const scopeLabel = gs.targetGroups?.length
+        ? gs.targetGroups
+            .map((code) => activeGroups.find((g) => g.code === code)?.shortLabel || code)
+            .join(', ')
+        : 'toàn trung tâm';
+      const conflictCnt = result.evaluation?.stats?.pairConflictCount || 0;
       showToast(
         'ok',
-        `Đã tự động đề xuất cho ${gs.dayEmployeesScheduled || 0} NV • 0 nghỉ T7/CN • Tự động xếp ${
+        `Đã tự động xếp ${gs.dayEmployeesScheduled || 0} NV (${scopeLabel}) • ${conflictCnt} trùng ràng buộc • ${
           gs.autoNbAssignedCount || 0
         } ngày NB.`
       );
@@ -178,6 +185,36 @@ export default function App() {
       setBusy(false);
     }
   };
+
+  const handleAutoGenerateGroup = useCallback(
+    async (group) => {
+      if (!roster || busy) return;
+      setBusy(true);
+      try {
+        const result = await autoGenerateWeek(roster.weekStart, {
+          targetGroups: [group.code],
+          avoidWeekendOff: true,
+          autoUseNb: true,
+          preserveSpecialCells: true,
+          generateNightShifts: false
+        });
+        setRoster(result);
+        const gs = result.generationSummary || {};
+        const conflictCnt = result.evaluation?.stats?.pairConflictCount || 0;
+        showToast(
+          'ok',
+          `Đã tự động xếp ${gs.dayEmployeesScheduled || 0} NV nhóm "${group.shortLabel || group.label}" theo ràng buộc (${conflictCnt} trùng ngày nghỉ${
+            gs.autoNbAssignedCount > 0 ? ` • ${gs.autoNbAssignedCount} NB` : ''
+          }). Các nhóm khác & ca đêm được giữ nguyên.`
+        );
+      } catch (err) {
+        showToast('error', `Không thể tự động xếp nhóm: ${err.message}`);
+      } finally {
+        setBusy(false);
+      }
+    },
+    [roster, busy, showToast]
+  );
 
   const handleCopyPrevWeek = async () => {
     if (!roster) return;
@@ -335,7 +372,6 @@ export default function App() {
         onPrevWeek={() => loadWeek(addDaysIso(weekStart, -7))}
         onNextWeek={() => loadWeek(addDaysIso(weekStart, 7))}
         onPickDate={(d) => loadWeek(d)}
-        onJumpSampleWeek={() => loadWeek(SAMPLE_WEEK_START)}
         onOpenAutoModal={() => setAutoModalOpen(true)}
         onCopyPrevWeek={handleCopyPrevWeek}
         onOpenEmployees={() => setEmployeeModal({ open: true, employeeId: null })}
@@ -355,6 +391,9 @@ export default function App() {
         <SummaryPanel
           evaluation={roster?.evaluation}
           employees={roster?.employees || []}
+          weekStart={weekStart}
+          dates={roster?.dates || []}
+          onPickDate={(d) => loadWeek(d)}
           onFocusEmployee={handleFocusEmployee}
         />
 
@@ -409,11 +448,13 @@ export default function App() {
             filteredNightEmployees={filteredNightEmployees}
             brushMode={brushMode}
             focusedEmployeeId={focusedEmployeeId}
+            busy={busy}
             onBatchCellChange={handleBatchCellChange}
             onMetaChange={handleMetaChange}
             onToggleExamDay={handleToggleExamDay}
             onEditEmployee={(empId) => setEmployeeModal({ open: true, employeeId: empId })}
             onRenameGroup={handleRenameGroup}
+            onAutoGenerateGroup={handleAutoGenerateGroup}
             onNotify={showToast}
             onBlockedAction={(msg) => showToast('error', msg)}
           />
@@ -424,6 +465,7 @@ export default function App() {
         open={autoModalOpen}
         onClose={() => setAutoModalOpen(false)}
         onConfirm={handleAutoGenerate}
+        groups={roster?.groups?.length ? roster.groups : DEPARTMENT_GROUPS}
         defaultNightTarget={roster?.meta?.nightShiftTarget ?? 2}
         nbEligibleCount={nbEligibleCount}
         constraints={roster?.constraints || []}

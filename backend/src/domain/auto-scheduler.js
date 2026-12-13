@@ -30,8 +30,15 @@ export function generateWeeklySchedule({
     autoUseNb = true,
     avoidWeekendOff = true,
     nightShiftTarget = 2,
-    generateNightShifts = true
+    generateNightShifts = true,
+    targetGroups = null
   } = options;
+
+  const targetGroupSet =
+    Array.isArray(targetGroups) && targetGroups.length > 0 ? new Set(targetGroups) : null;
+  const isTargetDayEmployee = (emp) =>
+    Boolean(emp.canWorkDay) &&
+    (!targetGroupSet || targetGroupSet.has(emp.departmentGroup || 'NV_VAN_PHONG'));
 
   const normalizedExamTypes = {};
   if (examDayTypes && typeof examDayTypes === 'object') {
@@ -70,12 +77,30 @@ export function generateWeeklySchedule({
     }
   }
 
-  // Pre-seed offDaysByEmp with preserved LEAVE days so partners avoid them from the start
+  // Pre-seed offDaysByEmp:
+  // - For target employees: preserved LEAVE days so partners avoid them from the start
+  // - For non-target employees (when auto-scheduling specific group(s)): ALL existing OFF/NB/LEAVE days
+  //   so cross-group pair constraints are still strictly respected!
   const offDaysByEmp = new Map();
+  const generatedDayStatus = {};
   for (const emp of employees) {
     const offSet = new Set();
-    if (preserveSpecialCells) {
-      const existingEmp = existingDayGrid[emp.id] || {};
+    const existingEmp = existingDayGrid[emp.id] || {};
+    const inTarget = isTargetDayEmployee(emp);
+
+    if (!inTarget) {
+      const existingStatuses = [];
+      for (let d = 0; d < 7; d++) {
+        const st = existingEmp[d]?.status;
+        existingStatuses.push(st || 'OFF');
+        if (st === 'OFF' || st === 'NB' || st === 'LEAVE') {
+          offSet.add(d);
+        }
+      }
+      if (emp.canWorkDay) {
+        generatedDayStatus[emp.id] = existingStatuses;
+      }
+    } else if (preserveSpecialCells) {
       for (let d = 0; d < 7; d++) {
         if (existingEmp[d]?.status === 'LEAVE') {
           offSet.add(d);
@@ -85,22 +110,58 @@ export function generateWeeklySchedule({
     offDaysByEmp.set(emp.id, offSet);
   }
 
-  // Order day-shift employees: highest constraint degree first, then higher NB need, then displayOrder
+  // Allow all 7 days as candidates; when avoidWeekendOff is true, apply a soft penalty on Sat/Sun (5, 6)
+  // so Mon–Fri carry the bulk of off-days while Sat/Sun can still have a small number of people off without crowding
+  const baseCandidateDays = [0, 1, 2, 3, 4, 5, 6];
+  const weekendPenaltyFor = (day) => (avoidWeekendOff && day >= 5 ? 2 : 0);
+
+  // Precompute each target employee's available non-exam weekday count for MRV constraint ordering
+  const availableCandidateCount = new Map();
+  for (const emp of employees) {
+    if (!isTargetDayEmployee(emp)) continue;
+    const examSet = getEmployeeExamDays(emp);
+    const existingEmp = existingDayGrid[emp.id] || {};
+    let cnt = 0;
+    for (const d of baseCandidateDays) {
+      const st = existingEmp[d]?.status;
+      const locked = preserveSpecialCells && (st === 'LEAVE' || st === 'DAT');
+      if (!locked && !examSet.has(d)) cnt++;
+    }
+    availableCandidateCount.set(emp.id, cnt);
+  }
+
+  // Order target day-shift employees:
+  // 1. Highest constraint degree first (e.g. Trọng Duy = 2, then Mỹ/Châu/Thanh Sơn/Hữu Hòa = 1)
+  // 2. Among constrained employees, fewest available non-exam days first (MRV heuristic)
+  // 3. Higher NB need first (needs 2 off days)
+  // 4. displayOrder
   const dayEmployees = employees
-    .filter((e) => e.canWorkDay)
+    .filter((e) => isTargetDayEmployee(e))
     .sort((a, b) => {
-      const degDiff = (partnerMap.get(b.id)?.size || 0) - (partnerMap.get(a.id)?.size || 0);
-      if (degDiff !== 0) return degDiff;
+      const degA = partnerMap.get(a.id)?.size || 0;
+      const degB = partnerMap.get(b.id)?.size || 0;
+      if (degB !== degA) return degB - degA;
+      if (degA > 0) {
+        const mrvDiff =
+          (availableCandidateCount.get(a.id) ?? 7) - (availableCandidateCount.get(b.id) ?? 7);
+        if (mrvDiff !== 0) return mrvDiff;
+      }
       const nbA = autoUseNb && Number(openingNbByEmployee[a.id] ?? a.initialNbBalance ?? 0) >= 1 ? 1 : 0;
       const nbB = autoUseNb && Number(openingNbByEmployee[b.id] ?? b.initialNbBalance ?? 0) >= 1 ? 1 : 0;
       if (nbB !== nbA) return nbB - nbA;
       return a.displayOrder - b.displayOrder;
     });
 
-  // Track how many employees are OFF or NB per day so non-exam weekdays stay evenly balanced
+  // Track both global and per-group OFF/NB load per day so every group (especially Group 3 office) stays evenly balanced
   const weekdayOffLoad = [0, 0, 0, 0, 0, 0, 0];
-  const baseCandidateDays = avoidWeekendOff ? [0, 1, 2, 3, 4] : [0, 1, 2, 3, 4, 5, 6];
-  const generatedDayStatus = {};
+  const groupWeekdayOffLoad = {};
+  const getGroupLoad = (groupCode) => {
+    const code = groupCode || 'NV_VAN_PHONG';
+    if (!groupWeekdayOffLoad[code]) {
+      groupWeekdayOffLoad[code] = [0, 0, 0, 0, 0, 0, 0];
+    }
+    return groupWeekdayOffLoad[code];
+  };
 
   let autoNbAssignedCount = 0;
   let preservedSpecialCount = 0;
@@ -158,6 +219,7 @@ export function generateWeeklySchedule({
       const availableDays = baseCandidateDays.filter(
         (d) => !lockedDays.has(d) && !empExamDays.has(d)
       );
+      const grpLoad = getGroupLoad(emp.departmentGroup);
 
       const pickBestOffDay = (excludeDays = new Set()) => {
         const pool = availableDays.filter((d) => !excludeDays.has(d));
@@ -168,16 +230,24 @@ export function generateWeeklySchedule({
             countPartnerConflictsOnDay(emp.id, a) - countPartnerConflictsOnDay(emp.id, b);
           if (confDiff !== 0) return confDiff;
 
-          // 2. Balance daily off load across Mon–Fri
-          const loadDiff = (weekdayOffLoad[a] ?? 0) - (weekdayOffLoad[b] ?? 0);
+          // 2. Balance daily off load evenly WITHIN this department group (with soft penalty on Sat/Sun to avoid crowding)
+          const grpDiff =
+            ((grpLoad[a] ?? 0) + weekendPenaltyFor(a)) -
+            ((grpLoad[b] ?? 0) + weekendPenaltyFor(b));
+          if (grpDiff !== 0) return grpDiff;
+
+          // 3. Balance global daily off load (with soft penalty on Sat/Sun)
+          const loadDiff =
+            ((weekdayOffLoad[a] ?? 0) + weekendPenaltyFor(a)) -
+            ((weekdayOffLoad[b] ?? 0) + weekendPenaltyFor(b));
           if (loadDiff !== 0) return loadDiff;
 
-          // 3. Rotate away from previous week's off day
+          // 4. Rotate away from previous week's off day
           const prevA = prevOffDays.has(a) ? 1 : 0;
           const prevB = prevOffDays.has(b) ? 1 : 0;
           if (prevA !== prevB) return prevA - prevB;
 
-          // 4. Deterministic rotation by displayOrder
+          // 5. Deterministic rotation by displayOrder
           const rotA = (a + emp.displayOrder) % 7;
           const rotB = (b + emp.displayOrder) % 7;
           return rotA - rotB;
@@ -193,6 +263,7 @@ export function generateWeeklySchedule({
           chosenOff.add(fixedDay);
           empOffSet.add(fixedDay);
           weekdayOffLoad[fixedDay]++;
+          grpLoad[fixedDay]++;
         }
       } else if (leaveCount < 6) {
         const offDay = pickBestOffDay(chosenOff);
@@ -201,6 +272,7 @@ export function generateWeeklySchedule({
           chosenOff.add(offDay);
           empOffSet.add(offDay);
           weekdayOffLoad[offDay]++;
+          grpLoad[offDay]++;
         }
       }
 
@@ -212,6 +284,7 @@ export function generateWeeklySchedule({
           chosenOff.add(nbDay);
           empOffSet.add(nbDay);
           weekdayOffLoad[nbDay]++;
+          grpLoad[nbDay]++;
           autoNbAssignedCount++;
         }
       }
@@ -351,7 +424,8 @@ export function generateWeeklySchedule({
   return {
     updates: [...dayUpdates, ...nightUpdates],
     generationSummary: {
-      dayEmployeesScheduled: Object.keys(generatedDayStatus).length,
+      dayEmployeesScheduled: dayEmployees.length,
+      targetGroups: targetGroupSet ? [...targetGroupSet] : null,
       autoNbAssignedCount,
       preservedSpecialCount,
       weekdayOffLoad: weekdayOffLoad.slice(0, 5),

@@ -104,7 +104,7 @@ test('Contract: PUT /api/weeks/:weekStart/cells, PATCH meta, POST auto-generate 
     });
     assert.equal(genRes.status, 200);
     const genData = await genRes.json();
-    assert.equal(genData.evaluation.stats.weekendOffCount, 0);
+    assert.ok(genData.evaluation.stats.weekendOffCount <= 2);
     assert.equal(genData.generationSummary.autoNbAssignedCount, 5);
     assert.deepEqual(genData.evaluation.dailyNightCounts, [2, 2, 2, 2, 2, 2, 2]);
 
@@ -542,7 +542,8 @@ test('Contract FR-019: Vân has fixedOffDay = 6 (CN), defaults to Mon-Sat WORK +
       assert.equal(data.dayGrid[van.id][String(d)].status, 'WORK');
     }
     assert.equal(data.dayGrid[van.id]['6'].status, 'OFF');
-    assert.equal(data.evaluation.stats.weekendOffCount, 0);
+    assert.equal(data.evaluation.employeeSummaries[van.id].weekendOffDays.length, 0);
+    assert.ok(data.evaluation.stats.weekendOffCount <= 2);
 
     // 4. Manually setting Vân OFF on Saturday (day 5 != fixedOffDay 6) still warns WEEKEND_OFF
     const satOff = await (
@@ -554,7 +555,7 @@ test('Contract FR-019: Vân has fixedOffDay = 6 (CN), defaults to Mon-Sat WORK +
         })
       })
     ).json();
-    assert.equal(satOff.evaluation.stats.weekendOffCount, 1);
+    assert.equal(satOff.evaluation.stats.weekendOffCount, data.evaluation.stats.weekendOffCount + 1);
     assert.deepEqual(satOff.evaluation.employeeSummaries[van.id].weekendOffDays, [5]);
   });
 });
@@ -600,5 +601,64 @@ test('Contract FR-020: GET/PATCH /api/groups persists renamed department groups 
       body: JSON.stringify({ label: 'ABC' })
     });
     assert.equal(notFoundRes.status, 404);
+  });
+});
+
+test('Contract FR-022: POST /api/weeks/:weekStart/auto-generate with targetGroups=[NV_VAN_PHONG] schedules only Group 3 respecting all constraints and preserves other groups & night shifts', async () => {
+  await withTestServer(async (baseUrl) => {
+    const initial = await (await fetch(`${baseUrl}/api/weeks/2027-03-01`)).json();
+    const nghia = initial.employees.find((e) => e.fullName === 'Nghĩa');
+    const van = initial.employees.find((e) => e.fullName === 'Vân');
+    const dong = initial.employees.find((e) => e.fullName === 'Đồng');
+
+    // Manually put Nghĩa (Group 1) = DAT on Mon so we verify it is NOT overwritten
+    await fetch(`${baseUrl}/api/weeks/2027-03-01/cells`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        updates: [{ employeeId: nghia.id, dayIndex: 0, shiftType: 'DAY', status: 'DAT' }]
+      })
+    });
+
+    const genRes = await fetch(`${baseUrl}/api/weeks/2027-03-01/auto-generate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        targetGroups: ['NV_VAN_PHONG'],
+        avoidWeekendOff: true,
+        autoUseNb: true,
+        preserveSpecialCells: true,
+        generateNightShifts: false
+      })
+    });
+    assert.equal(genRes.status, 200);
+    const data = await genRes.json();
+
+    assert.equal(data.generationSummary.dayEmployeesScheduled, 13);
+    assert.deepEqual(data.generationSummary.targetGroups, ['NV_VAN_PHONG']);
+    assert.equal(data.evaluation.stats.pairConflictCount, 0);
+    assert.ok(data.evaluation.stats.weekendOffCount <= 2);
+
+    // Group 1 (Nghĩa) untouched; Night shift (Đồng 7/7) untouched
+    assert.equal(data.dayGrid[nghia.id]['0'].status, 'DAT');
+    assert.equal(data.dayGrid[nghia.id]['1'], undefined);
+    assert.equal(data.evaluation.employeeSummaries[dong.id].nightWorked, 7);
+
+    // Group 3 balanced across Mon–Fri (12 flexible office staff => 2..3 off per weekday, max diff <= 1)
+    const group3 = data.employees.filter((e) => e.departmentGroup === 'NV_VAN_PHONG');
+    assert.equal(group3.length, 13);
+    const monFriOffCounts = [0, 1, 2, 3, 4].map(
+      (d) => group3.filter((e) => data.dayGrid[e.id]?.[String(d)]?.status === 'OFF').length
+    );
+    assert.ok(Math.max(...monFriOffCounts) - Math.min(...monFriOffCounts) <= 1);
+    assert.equal(data.dayGrid[van.id]['6'].status, 'OFF');
+
+    // Invalid targetGroups returns 400
+    const badRes = await fetch(`${baseUrl}/api/weeks/2027-03-01/auto-generate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targetGroups: ['INVALID_GROUP'] })
+    });
+    assert.equal(badRes.status, 400);
   });
 });

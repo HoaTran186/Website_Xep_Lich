@@ -11,7 +11,16 @@ import {
   ChevronUp
 } from 'lucide-react';
 
-export default function SummaryPanel({ evaluation, employees, onFocusEmployee }) {
+import MiniCalendar from './MiniCalendar.jsx';
+
+export default function SummaryPanel({
+  evaluation,
+  employees,
+  weekStart,
+  dates,
+  onPickDate,
+  onFocusEmployee
+}) {
   const [expanded, setExpanded] = useState(false);
 
   if (!evaluation) return null;
@@ -78,7 +87,8 @@ export default function SummaryPanel({ evaluation, employees, onFocusEmployee })
         </div>
       )}
 
-      <div className="kpi-grid kpi-grid-6">
+      <div className="dashboard-top-grid">
+        <div className="kpi-grid kpi-grid-6">
         <div className="kpi-card">
           <div className="kpi-icon kpi-blue">
             <Award size={18} />
@@ -157,6 +167,9 @@ export default function SummaryPanel({ evaluation, employees, onFocusEmployee })
           </span>
           {expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
         </button>
+        </div>
+
+        <MiniCalendar weekStart={weekStart} dates={dates} onPickDate={onPickDate} />
       </div>
 
       {expanded && (

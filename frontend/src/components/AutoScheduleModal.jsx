@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Sparkles, X } from 'lucide-react';
+import { DEPARTMENT_GROUPS } from '../constants/groups.js';
 
 const SHORT_DAYS = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
 
@@ -7,6 +8,7 @@ export default function AutoScheduleModal({
   open,
   onClose,
   onConfirm,
+  groups = DEPARTMENT_GROUPS,
   defaultNightTarget = 2,
   nbEligibleCount = 0,
   constraints = [],
@@ -16,17 +18,42 @@ export default function AutoScheduleModal({
   const [avoidWeekendOff, setAvoidWeekendOff] = useState(true);
   const [autoUseNb, setAutoUseNb] = useState(true);
   const [preserveSpecialCells, setPreserveSpecialCells] = useState(true);
-  const [generateNightShifts, setGenerateNightShifts] = useState(true);
+  const [generateNightShifts, setGenerateNightShifts] = useState(false);
   const [nightShiftTarget, setNightShiftTarget] = useState(defaultNightTarget);
   const [examDayTypes, setExamDayTypes] = useState(initialExamDayTypes);
+  // Default to Group 3 (NV_VAN_PHONG) only; empty array = ALL groups
+  const [selectedGroups, setSelectedGroups] = useState(['NV_VAN_PHONG']);
 
   useEffect(() => {
     if (open) {
       setExamDayTypes(initialExamDayTypes || {});
+      setSelectedGroups(['NV_VAN_PHONG']);
+      setGenerateNightShifts(false);
+      setNightShiftTarget(defaultNightTarget);
     }
-  }, [open, initialExamDayTypes]);
+  }, [open, initialExamDayTypes, defaultNightTarget]);
 
   if (!open) return null;
+
+  const toggleGroupScope = (code) => {
+    setSelectedGroups((prev) => {
+      const exists = prev.includes(code);
+      const next = exists ? prev.filter((c) => c !== code) : [...prev, code];
+      // If all 4 groups get selected individually, normalize back to "all" ([])
+      if (next.length >= groups.length) {
+        setGenerateNightShifts(true);
+        return [];
+      }
+      // When scoping to specific group(s) (e.g. only Group 3), default night shifts OFF so night table stays untouched
+      setGenerateNightShifts(next.length === 0);
+      return next;
+    });
+  };
+
+  const selectAllGroups = () => {
+    setSelectedGroups([]);
+    setGenerateNightShifts(true);
+  };
 
   // Cycle each day chip: Off -> FULL (SH ST) -> COLLEGE (SH CĐ) -> KTM -> Off
   const cycleExamDayType = (dayIdx) => {
@@ -50,7 +77,8 @@ export default function AutoScheduleModal({
       preserveSpecialCells,
       generateNightShifts,
       nightShiftTarget: Number(nightShiftTarget),
-      examDayTypes
+      examDayTypes,
+      ...(selectedGroups.length > 0 ? { targetGroups: selectedGroups } : {})
     });
   };
 
@@ -85,6 +113,32 @@ export default function AutoScheduleModal({
               </div>
             </div>
           )}
+
+          <div className="group-scope-picker">
+            <strong>Phạm vi xếp lịch Ca ngày (giữ nguyên các nhóm không chọn):</strong>
+            <div className="group-scope-chips">
+              <button
+                type="button"
+                className={`group-scope-chip ${selectedGroups.length === 0 ? 'selected' : ''}`}
+                onClick={selectAllGroups}
+              >
+                Tất cả {groups.length} nhóm
+              </button>
+              {groups.map((g) => {
+                const isSelected = selectedGroups.includes(g.code);
+                return (
+                  <button
+                    key={g.code}
+                    type="button"
+                    className={`group-scope-chip ${isSelected ? 'selected' : ''}`}
+                    onClick={() => toggleGroupScope(g.code)}
+                  >
+                    {g.order}. {g.shortLabel || g.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
           <div className="exam-days-picker">
             <strong>Ngày Sát hạch / KTM trong tuần (bấm để đổi: Tắt → ★ SH → CĐ → KTM):</strong>
@@ -135,8 +189,8 @@ export default function AutoScheduleModal({
               onChange={(e) => setAvoidWeekendOff(e.target.checked)}
             />
             <div>
-              <strong>Hạn chế nghỉ Thứ 7 & Chủ nhật</strong>
-              <span>Chỉ xếp ngày nghỉ thường và nghỉ bù NB trong Thứ 2 – Thứ 6 (0% nghỉ cuối tuần).</span>
+              <strong>Hạn chế nghỉ đông vào Thứ 7 & Chủ nhật</strong>
+              <span>Ưu tiên xếp nghỉ vào Thứ 2 – Thứ 6; T7/CN vẫn có thể xếp nghỉ bình thường nhưng giới hạn số người nghỉ thấp.</span>
             </div>
           </label>
 

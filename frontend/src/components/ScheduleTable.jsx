@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, ShieldAlert, Moon, Edit3, Link2, BoxSelect, X } from 'lucide-react';
+import { AlertTriangle, ShieldAlert, Moon, Edit3, Link2, BoxSelect, X, Sparkles } from 'lucide-react';
 import { DEPARTMENT_GROUPS } from '../constants/groups.js';
 
 const DAY_NAMES = ['Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7', 'CN'];
@@ -50,11 +50,13 @@ export default function ScheduleTable({
   filteredNightEmployees,
   brushMode,
   focusedEmployeeId,
+  busy = false,
   onBatchCellChange,
   onMetaChange,
   onToggleExamDay,
   onEditEmployee,
   onRenameGroup,
+  onAutoGenerateGroup,
   onNotify,
   onBlockedAction
 }) {
@@ -1089,7 +1091,7 @@ export default function ScheduleTable({
                           {sec.group.allowsDat ? 'Có DAT' : 'Không DAT'}
                         </span>
                       </td>
-                      <td className="group-header-cell sticky-c5" title={`${sec.group.label} • Bấm để đổi tên nhóm`}>
+                      <td className="group-header-cell sticky-c5" title={`${sec.group.label} • Bấm tên để đổi tên nhóm`}>
                         {editingGroupCode === sec.group.code ? (
                           <input
                             className="group-name-input"
@@ -1108,15 +1110,28 @@ export default function ScheduleTable({
                             }}
                           />
                         ) : (
-                          <button
-                            type="button"
-                            className="group-name-btn"
-                            onClick={() => startEditGroup(sec.group)}
-                            title="Bấm để đổi tên nhóm"
-                          >
-                            <strong>{sec.group.shortLabel}</strong>
-                            <Edit3 size={12} className="group-edit-icon no-print" />
-                          </button>
+                          <div className="group-header-flex">
+                            <button
+                              type="button"
+                              className="group-name-btn"
+                              onClick={() => startEditGroup(sec.group)}
+                              title="Bấm để đổi tên nhóm"
+                            >
+                              <strong>{sec.group.shortLabel}</strong>
+                              <Edit3 size={12} className="group-edit-icon no-print" />
+                            </button>
+                            {onAutoGenerateGroup && sec.group.code === 'NV_VAN_PHONG' && (
+                              <button
+                                type="button"
+                                className="group-auto-btn no-print"
+                                disabled={busy}
+                                onClick={() => onAutoGenerateGroup(sec.group)}
+                                title={`Tự động xếp lịch riêng cho Nhóm ${sec.group.order} (${sec.group.shortLabel}) theo toàn bộ ràng buộc, giữ nguyên các nhóm khác & ca đêm`}
+                              >
+                                <Sparkles size={11} /> Tự xếp
+                              </button>
+                            )}
+                          </div>
                         )}
                       </td>
                       {groupDailyActive.map((cnt, dIdx) => (

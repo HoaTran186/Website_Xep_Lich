@@ -9,8 +9,7 @@ import {
   ShieldAlert,
   FileDown,
   Printer,
-  Trash2,
-  RotateCcw
+  Trash2
 } from 'lucide-react';
 
 function formatVnDate(isoDate) {
@@ -29,7 +28,6 @@ export default function TopBar({
   onPrevWeek,
   onNextWeek,
   onPickDate,
-  onJumpSampleWeek,
   onOpenAutoModal,
   onCopyPrevWeek,
   onOpenEmployees,
@@ -86,19 +84,6 @@ export default function TopBar({
         >
           <ChevronRight size={18} />
         </button>
-
-        {weekStart !== '2026-12-07' && (
-          <button
-            type="button"
-            className="btn btn-subtle"
-            onClick={onJumpSampleWeek}
-            disabled={loading}
-            title="Quay về tuần mẫu 7/12 – 13/12"
-          >
-            <RotateCcw size={15} />
-            Tuần mẫu
-          </button>
-        )}
       </div>
 
       <div className="topbar-actions">

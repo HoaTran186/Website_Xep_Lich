@@ -169,3 +169,11 @@ description: "Task list for feature 002-weekly-shift-scheduler"
 - [X] T065 Add `SELECT` (**Chọn nhiều ô**) mode to `frontend/src/components/PaintToolbar.jsx` and wire `onNotify` in `frontend/src/App.jsx`
 - [X] T066 Implement rectangular drag-select, `Ctrl/Shift` multi-select, floating bulk action bar, multi-cell context menu, and `Delete`/`Esc` shortcuts in `frontend/src/components/ScheduleTable.jsx` & `frontend/src/styles.css`
 - [X] T067 Verify backend tests & production frontend build (`npm test`, `npm run build`)
+
+---
+
+## Phase 18: Per-Group Auto-Scheduling (Group 3 NV Văn Phòng — FR-022)
+
+- [X] T068 Add `targetGroups` scoping, intra-group weekday load balancing, and MRV constraint ordering in `backend/src/domain/auto-scheduler.js` and `backend/src/db/repository.js`
+- [X] T069 Add 1-click **✨ Tự xếp** group header button in `frontend/src/components/ScheduleTable.jsx`, group scope picker in `frontend/src/components/AutoScheduleModal.jsx`, and handler in `frontend/src/App.jsx`
+- [X] T070 Add unit & contract tests for Group 3 (`NV_VAN_PHONG`) auto-scheduling, rebuild frontend, and restart server
