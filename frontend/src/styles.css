@@ -2750,31 +2750,31 @@ body {
     font-size: 0.76rem;
   }
 
-  /* Single-row swipeable brush pills on smartphones */
+  /* Clean wrapped brush pills inside card on smartphones (no overflow outside box) */
   .paint-toolbar {
     padding: 8px 10px;
     gap: 8px;
+    max-width: 100%;
+    overflow: hidden;
   }
   .brush-group {
     flex-direction: column;
     align-items: stretch;
     gap: 6px;
+    min-width: 0;
+    max-width: 100%;
   }
   .brush-pills {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
-    padding-bottom: 2px;
-  }
-  .brush-pills::-webkit-scrollbar {
-    display: none;
+    flex-wrap: wrap;
+    overflow-x: visible;
+    max-width: 100%;
+    gap: 6px;
   }
   .brush-pill {
-    flex: 0 0 auto;
-    padding: 6px 11px;
-    font-size: 0.78rem;
-    min-height: 34px;
+    flex: 0 1 auto;
+    padding: 5px 10px;
+    font-size: 0.76rem;
+    min-height: 32px;
   }
 
   /* Smartphone table optimization:

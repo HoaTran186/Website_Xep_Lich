@@ -191,7 +191,7 @@ export default function ScheduleTable({
 
   if (!roster) return null;
 
-  const { dates, meta, dayGrid, nightGrid, evaluation, constraints = [] } = roster;
+  const { dates, meta, dayGrid, nightGrid, nightLabels = {}, evaluation, constraints = [] } = roster;
   const summaries = evaluation?.employeeSummaries || {};
   const examDayTypes = meta?.examDayTypes || evaluation?.examDayTypes || {};
   const empById = new Map((roster.employees || []).map((e) => [e.id, e]));
@@ -299,7 +299,7 @@ export default function ScheduleTable({
     onNotify?.('ok', `Đã áp dụng "${labelMap[status] || status}" cho ${entries.length} ô ca ngày.`);
   };
 
-  const applyBulkNightAction = (status, explicitEntries = null) => {
+  const applyBulkNightAction = (status, explicitEntries = null, customLabel = null) => {
     const entries = explicitEntries || selectedNightEntries;
     if (entries.length === 0) return;
     onBatchCellChange(
@@ -308,16 +308,34 @@ export default function ScheduleTable({
         dayIndex: x.dayIndex,
         shiftType: 'NIGHT',
         status,
-        customLabel: null
+        customLabel: status === 'NIGHT' ? customLabel : null
       }))
     );
     if (!explicitEntries) clearSelection();
     onNotify?.(
       'ok',
       status === 'NIGHT'
-        ? `Đã bật trực đêm cho ${entries.length} ô.`
+        ? customLabel
+          ? `Đã đặt nhãn ca đêm "${customLabel}" cho ${entries.length} ô.`
+          : `Đã bật trực đêm cho ${entries.length} ô.`
         : `Đã tắt trực đêm cho ${entries.length} ô.`
     );
+  };
+
+  const handleBulkNightCustomLabelPrompt = (explicitEntries = null) => {
+    const entries = explicitEntries || selectedNightEntries;
+    if (entries.length === 0) return;
+    const defaultVal =
+      entries.length === 1
+        ? nightLabels?.[entries[0].emp.id]?.[entries[0].dayIndex] || `${entries[0].emp.shortName} (đến 21g)`
+        : '';
+    const promptMsg =
+      entries.length === 1
+        ? `Nhập nhãn hiển thị ca đêm cho ${entries[0].emp.fullName} (${DAY_NAMES[entries[0].dayIndex]}), VD: "${entries[0].emp.shortName} (đến 21g)" (để trống để dùng tên ngắn mặc định):`
+        : `Nhập nhãn hiển thị ca đêm cho ${entries.length} ô đã chọn (VD: Lộc (đến 21g); để trống để dùng mặc định):`;
+    const val = window.prompt(promptMsg, defaultVal);
+    if (val === null) return;
+    applyBulkNightAction('NIGHT', explicitEntries, val.trim() || null);
   };
 
   const clearSelectedCellsViaShortcut = () => {
@@ -390,6 +408,14 @@ export default function ScheduleTable({
     const key = `NIGHT:${empId}:${dayIndex}`;
     if (previewCells[key] !== undefined) return previewCells[key].status === 'NIGHT';
     return Boolean(nightGrid?.[empId]?.[dayIndex]);
+  };
+
+  const getEffectiveNightLabel = (emp, dayIndex) => {
+    const key = `NIGHT:${emp.id}:${dayIndex}`;
+    if (previewCells[key] !== undefined) {
+      return previewCells[key].customLabel || emp.shortName;
+    }
+    return nightLabels?.[emp.id]?.[dayIndex] || emp.shortName;
   };
 
   const nextDayCell = (current, emp) => {
@@ -1483,9 +1509,9 @@ export default function ScheduleTable({
                         onMouseDown={(e) => handleNightMouseDown(e, emp, dayIdx, rowIdx)}
                         onMouseEnter={() => handleNightMouseEnter(emp, dayIdx, rowIdx)}
                         onContextMenu={(e) => handleNightContextMenu(e, emp, dayIdx)}
-                        title={`${emp.fullName} • Trực đêm ${DAY_NAMES[dayIdx]} • Bấm/kéo bật tắt • Giữ Ctrl/Shift hoặc chế độ Chọn nhiều ô để chọn hàng loạt`}
+                        title={`${emp.fullName} • Trực đêm ${DAY_NAMES[dayIdx]} • Bấm/kéo bật tắt • Chuột phải để đổi nhãn (VD: Lộc (đến 21g))`}
                       >
-                        {activeNight ? emp.shortName : ''}
+                        {activeNight ? getEffectiveNightLabel(emp, dayIdx) : ''}
                       </td>
                     );
                   })}
@@ -1661,6 +1687,14 @@ export default function ScheduleTable({
                 >
                   Tắt trực đêm
                 </button>
+                <button
+                  type="button"
+                  className="bulk-btn"
+                  onClick={() => handleBulkNightCustomLabelPrompt()}
+                  title="Đặt nhãn giờ trực đêm (VD: Lộc (đến 21g))"
+                >
+                  ✏️ Nhãn đêm...
+                </button>
               </>
             )}
           </div>
@@ -1695,6 +1729,23 @@ export default function ScheduleTable({
               </button>
               <button type="button" onClick={() => applyContextStatus('NONE')}>
                 <span className="dot dot-off" /> Tắt trực đêm (ô trống)
+              </button>
+              <div className="ctx-divider" />
+              <button
+                type="button"
+                onClick={() => {
+                  const { isBulkTarget, emp, dayIndex } = contextMenu;
+                  setContextMenu(null);
+                  if (isBulkTarget) {
+                    handleBulkNightCustomLabelPrompt();
+                  } else {
+                    handleBulkNightCustomLabelPrompt([
+                      { key: `NIGHT:${emp.id}:${dayIndex}`, emp, dayIndex }
+                    ]);
+                  }
+                }}
+              >
+                ✏️ Đổi nhãn ca đêm (VD: Lộc (đến 21g))...
               </button>
             </>
           ) : (

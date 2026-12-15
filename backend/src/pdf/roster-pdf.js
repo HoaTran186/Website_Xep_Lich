@@ -365,16 +365,19 @@ export function buildWeeklyRosterPdfBuffer(roster) {
 
       for (let d = 0; d < 7; d++) {
         const isNight = Boolean(roster.nightGrid?.[emp.id]?.[d]);
+        const nightText = isNight
+          ? roster.nightLabels?.[emp.id]?.[d] || emp.shortName
+          : '';
         drawCell({
           x: colX.day(d),
           y,
           w: dayColW,
           h: rowH,
-          text: isNight ? emp.shortName : '',
+          text: nightText,
           bg: isNight ? COLORS.nightOnBg : rowBg,
           color: COLORS.text,
           bold: isNight,
-          fontSize: cellFontSize
+          fontSize: nightText.length > 11 ? Math.max(6.2, cellFontSize - 1) : cellFontSize
         });
       }
       y += rowH;

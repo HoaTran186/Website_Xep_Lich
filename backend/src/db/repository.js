@@ -740,6 +740,7 @@ export class ScheduleRepository {
 
     const dayGrid = {};
     const nightGrid = {};
+    const nightLabels = {};
     const referencedEmpIds = new Set();
 
     for (const r of rows) {
@@ -756,10 +757,14 @@ export class ScheduleRepository {
       } else if (r.shift_type === 'NIGHT' && r.status === 'NIGHT') {
         if (!nightGrid[empId]) nightGrid[empId] = {};
         nightGrid[empId][day] = true;
+        if (r.custom_label) {
+          if (!nightLabels[empId]) nightLabels[empId] = {};
+          nightLabels[empId][day] = r.custom_label;
+        }
       }
     }
 
-    return { dayGrid, nightGrid, referencedEmpIds };
+    return { dayGrid, nightGrid, nightLabels, referencedEmpIds };
   }
 
   getWeekRoster(rawWeekStart) {
@@ -780,7 +785,7 @@ export class ScheduleRepository {
           notes: ''
         };
 
-    const { dayGrid, nightGrid, referencedEmpIds } = this._loadGridsForWeek(weekStart);
+    const { dayGrid, nightGrid, nightLabels, referencedEmpIds } = this._loadGridsForWeek(weekStart);
 
     // Show all active employees, plus any inactive employees who have saved assignments in this historical week
     const allEmployees = this.listEmployees({ includeInactive: true });
@@ -886,6 +891,7 @@ export class ScheduleRepository {
       constraints,
       dayGrid,
       nightGrid,
+      nightLabels,
       evaluation
     };
   }

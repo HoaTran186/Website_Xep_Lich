@@ -23,7 +23,18 @@ import EmployeeModal from './components/EmployeeModal.jsx';
 import ConstraintModal from './components/ConstraintModal.jsx';
 import MonthlyEventsModal from './components/MonthlyEventsModal.jsx';
 
-const SAMPLE_WEEK_START = '2026-12-07';
+function getCurrentWeekStartIso() {
+  const now = new Date();
+  // Local Monday of current week
+  const dayOffset = (now.getDay() + 6) % 7;
+  const mon = new Date(now.getFullYear(), now.getMonth(), now.getDate() - dayOffset);
+  const yyyy = String(mon.getFullYear()).padStart(4, '0');
+  const mm = String(mon.getMonth() + 1).padStart(2, '0');
+  const dd = String(mon.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+const INITIAL_WEEK_START = getCurrentWeekStartIso();
 
 function addDaysIso(isoDate, deltaDays) {
   const [y, m, d] = isoDate.split('-').map(Number);
@@ -35,7 +46,7 @@ function addDaysIso(isoDate, deltaDays) {
 }
 
 export default function App() {
-  const [weekStart, setWeekStart] = useState(SAMPLE_WEEK_START);
+  const [weekStart, setWeekStart] = useState(INITIAL_WEEK_START);
   const [roster, setRoster] = useState(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -94,7 +105,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    loadWeek(SAMPLE_WEEK_START);
+    loadWeek(INITIAL_WEEK_START);
     loadMonthlyEvents();
   }, [loadWeek, loadMonthlyEvents]);
 
