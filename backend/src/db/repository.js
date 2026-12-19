@@ -787,11 +787,8 @@ export class ScheduleRepository {
 
     const { dayGrid, nightGrid, nightLabels, referencedEmpIds } = this._loadGridsForWeek(weekStart);
 
-    // Show all active employees, plus any inactive employees who have saved assignments in this historical week
-    const allEmployees = this.listEmployees({ includeInactive: true });
-    const employees = allEmployees.filter(
-      (e) => e.active || referencedEmpIds.has(e.id)
-    );
+    // Show only active employees on the schedule grid (never show deleted/hidden employees as ghost duplicate rows)
+    const employees = this.listEmployees({ includeInactive: false });
 
     // For brand-new unsaved weeks, preview default assignments:
     // - defaultFullNight staff (e.g. Đồng) as 7/7 NIGHT
