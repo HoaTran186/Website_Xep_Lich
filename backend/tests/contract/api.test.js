@@ -27,7 +27,10 @@ test('Contract: GET /api/health & seeded sample week 2026-12-07', async () => {
   await withTestServer(async (baseUrl) => {
     const h = await fetch(`${baseUrl}/api/health`);
     assert.equal(h.status, 200);
-    assert.deepEqual(await h.json(), { status: 'ok', dbReady: true });
+    const health = await h.json();
+    assert.equal(health.status, 'ok');
+    assert.equal(health.dbReady, true);
+    assert.equal(health.storage, 'local-sqlite');
 
     const w = await fetch(`${baseUrl}/api/weeks/${SAMPLE_WEEK_START}`);
     assert.equal(w.status, 200);

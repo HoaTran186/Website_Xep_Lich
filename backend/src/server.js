@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { createDatabase } from './db/database.js';
 import { seedDatabaseIfEmpty } from './db/seed-data.js';
 import { ScheduleRepository } from './db/repository.js';
+import { createSupabaseSync } from './db/supabase-sync.js';
 import { createApp } from './app.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -13,8 +14,21 @@ const dbPath = process.env.DB_PATH || path.resolve(__dirname, '../data/schedule.
 const db = createDatabase(dbPath);
 seedDatabaseIfEmpty(db);
 const repository = new ScheduleRepository(db);
-const app = createApp({ repository });
+const supabaseSync = createSupabaseSync(process.env.DATABASE_URL);
 
-app.listen(port, host, () => {
-  console.log(`Website Xep Lich Tuan running at http://${host}:${port} (SQLite: ${dbPath})`);
+// Hydrate from Supabase PostgreSQL before accepting traffic (when DATABASE_URL is configured)
+await supabaseSync.init(repository);
+
+const app = createApp({ repository, supabaseSync });
+
+const server = app.listen(port, host, () => {
+  const mode = supabaseSync.enabled ? 'Supabase PostgreSQL (auto-sync)' : `SQLite: ${dbPath}`;
+  console.log(`Website Xep Lich Tuan running at http://${host}:${port} (${mode})`);
 });
+
+async function shutdown() {
+  await supabaseSync.close().catch(() => {});
+  server.close(() => process.exit(0));
+}
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);

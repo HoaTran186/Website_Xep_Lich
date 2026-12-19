@@ -8,9 +8,23 @@ import { buildWeeklyRosterPdfBuffer } from './pdf/roster-pdf.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_FRONTEND_DIST = path.resolve(__dirname, '../../frontend/dist');
 
-export function createApp({ repository, frontendDistDir = DEFAULT_FRONTEND_DIST }) {
+export function createApp({ repository, supabaseSync = null, frontendDistDir = DEFAULT_FRONTEND_DIST }) {
   const app = express();
   app.use(express.json({ limit: '10mb' }));
+
+  // Auto-persist to Supabase PostgreSQL after any successful mutating API request
+  if (supabaseSync && supabaseSync.enabled) {
+    app.use('/api', (req, res, next) => {
+      if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+        res.on('finish', () => {
+          if (res.statusCode >= 200 && res.statusCode < 300) {
+            supabaseSync.scheduleSave(repository);
+          }
+        });
+      }
+      next();
+    });
+  }
 
   // Simple CORS support for local dev tools
   app.use((req, res, next) => {
@@ -25,7 +39,10 @@ export function createApp({ repository, frontendDistDir = DEFAULT_FRONTEND_DIST 
 
   // Health
   app.get('/api/health', (_req, res) => {
-    res.json({ status: 'ok', dbReady: true });
+    const syncStatus = supabaseSync
+      ? supabaseSync.getStatus()
+      : { storage: 'local-sqlite', supabaseConnected: false, lastSyncedAt: null, lastError: null };
+    res.json({ status: 'ok', dbReady: true, ...syncStatus });
   });
 
   // Department Groups (FR-020: editable group names)

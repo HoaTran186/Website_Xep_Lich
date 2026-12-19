@@ -1632,6 +1632,12 @@ export class ScheduleRepository {
     const shiftAssignments = this.db
       .prepare('SELECT * FROM shift_assignments ORDER BY week_start ASC, employee_id ASC, day_index ASC')
       .all();
+    const monthlyEvents = this.db
+      .prepare('SELECT * FROM monthly_events ORDER BY event_date ASC')
+      .all();
+    const appMeta = this.db
+      .prepare('SELECT * FROM app_meta ORDER BY key ASC')
+      .all();
 
     return {
       app: 'Website_Xep_Lich',
@@ -1642,7 +1648,9 @@ export class ScheduleRepository {
         employees,
         constraints,
         weeks,
-        shiftAssignments
+        shiftAssignments,
+        monthlyEvents,
+        appMeta
       }
     };
   }
@@ -1658,7 +1666,9 @@ export class ScheduleRepository {
       employees = [],
       constraints = [],
       weeks = [],
-      shiftAssignments = []
+      shiftAssignments = [],
+      monthlyEvents = [],
+      appMeta = []
     } = backup.data;
 
     if (!Array.isArray(employees) || !Array.isArray(weeks) || !Array.isArray(shiftAssignments)) {
@@ -1767,6 +1777,33 @@ export class ScheduleRepository {
           s.status,
           s.custom_label ?? null
         );
+      }
+
+      if (Array.isArray(monthlyEvents)) {
+        this.db.exec('DELETE FROM monthly_events;');
+        const insEv = this.db.prepare(
+          `INSERT INTO monthly_events (event_date, event_type, label, note, updated_at)
+           VALUES (?, ?, ?, ?, ?)`
+        );
+        for (const ev of monthlyEvents) {
+          insEv.run(
+            ev.event_date ?? ev.eventDate,
+            ev.event_type ?? ev.eventType,
+            ev.label,
+            ev.note || '',
+            ev.updated_at || new Date().toISOString()
+          );
+        }
+      }
+
+      if (Array.isArray(appMeta) && appMeta.length > 0) {
+        this.db.exec('DELETE FROM app_meta;');
+        const insMeta = this.db.prepare(
+          'INSERT OR REPLACE INTO app_meta (key, value) VALUES (?, ?)'
+        );
+        for (const m of appMeta) {
+          insMeta.run(m.key, String(m.value));
+        }
       }
 
       this.db.exec('COMMIT');
