@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { CalendarDays, Send, CheckCircle2, Clock, XCircle, ArrowLeft } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { CalendarDays, Send, CheckCircle2, Clock, XCircle, Search, X } from 'lucide-react';
 import {
   fetchEmployees,
   fetchGroups,
@@ -49,11 +49,24 @@ function formatDateWithDowVi(iso) {
   return `${dd}/${mm}/${y} (${dowLabels[dow]})`;
 }
 
-export default function LeaveRequestPage({ onBackToRoster }) {
+function normalizeVi(str) {
+  return String(str || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase()
+    .trim();
+}
+
+export default function LeaveRequestPage() {
   const [employees, setEmployees] = useState([]);
   const [groups, setGroups] = useState(DEPARTMENT_GROUPS);
   const [requests, setRequests] = useState([]);
   const [employeeId, setEmployeeId] = useState('');
+  const [empSearch, setEmpSearch] = useState('');
+  const [empDropdownOpen, setEmpDropdownOpen] = useState(false);
+  const empBoxRef = useRef(null);
   const [requestDate, setRequestDate] = useState(getTomorrowIso);
   const [requestType, setRequestType] = useState('OFF');
   const [reason, setReason] = useState('');
@@ -80,14 +93,35 @@ export default function LeaveRequestPage({ onBackToRoster }) {
     loadData();
   }, []);
 
+  useEffect(() => {
+    const onDocClick = (e) => {
+      if (empBoxRef.current && !empBoxRef.current.contains(e.target)) {
+        setEmpDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, []);
+
   const groupedEmployees = useMemo(() => {
+    const q = normalizeVi(empSearch);
+    const selectedEmp = employees.find((e) => String(e.id) === String(employeeId));
+    // If input text matches the already-selected employee, show all options when reopening
+    const effectiveQ = selectedEmp && normalizeVi(selectedEmp.fullName) === q ? '' : q;
     return groups
       .map((g) => ({
         group: g,
-        members: employees.filter((e) => (e.departmentGroup || 'NV_VAN_PHONG') === g.code)
+        members: employees.filter((e) => {
+          if ((e.departmentGroup || 'NV_VAN_PHONG') !== g.code) return false;
+          if (!effectiveQ) return true;
+          return (
+            normalizeVi(e.fullName).includes(effectiveQ) ||
+            normalizeVi(e.shortName).includes(effectiveQ)
+          );
+        })
       }))
       .filter((sec) => sec.members.length > 0);
-  }, [groups, employees]);
+  }, [groups, employees, empSearch, employeeId]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -153,28 +187,69 @@ export default function LeaveRequestPage({ onBackToRoster }) {
             </div>
           )}
 
-          <label className="field">
+          <div className="field" ref={empBoxRef}>
             <span>Họ và tên nhân viên *</span>
-            <select
-              required
-              value={employeeId}
-              onChange={(e) => setEmployeeId(e.target.value)}
-            >
-              <option value="">-- Chọn tên của bạn --</option>
-              {groupedEmployees.map((sec) => (
-                <optgroup
-                  key={sec.group.code}
-                  label={`${sec.group.order}. ${sec.group.shortLabel || sec.group.label}`}
+            <div className="portal-combo-wrap">
+              <Search size={15} className="portal-combo-icon" />
+              <input
+                type="text"
+                className="portal-combo-input"
+                placeholder="Gõ tên để tìm nhanh (VD: Hòa, Mỹ, Duy...)"
+                value={empSearch}
+                onFocus={() => setEmpDropdownOpen(true)}
+                onChange={(e) => {
+                  setEmpSearch(e.target.value);
+                  setEmployeeId('');
+                  setEmpDropdownOpen(true);
+                }}
+                autoComplete="off"
+              />
+              {empSearch && (
+                <button
+                  type="button"
+                  className="portal-combo-clear"
+                  onClick={() => {
+                    setEmpSearch('');
+                    setEmployeeId('');
+                    setEmpDropdownOpen(true);
+                  }}
+                  title="Xóa tìm kiếm"
                 >
-                  {sec.members.map((e) => (
-                    <option key={e.id} value={e.id}>
-                      {e.fullName}
-                    </option>
-                  ))}
-                </optgroup>
-              ))}
-            </select>
-          </label>
+                  <X size={14} />
+                </button>
+              )}
+
+              {empDropdownOpen && (
+                <div className="portal-combo-menu">
+                  {groupedEmployees.length === 0 ? (
+                    <div className="portal-combo-empty">Không tìm thấy nhân viên nào khớp "{empSearch}"</div>
+                  ) : (
+                    groupedEmployees.map((sec) => (
+                      <div key={sec.group.code} className="portal-combo-group">
+                        <div className="portal-combo-group-title">
+                          {sec.group.order}. {sec.group.shortLabel || sec.group.label}
+                        </div>
+                        {sec.members.map((e) => (
+                          <button
+                            key={e.id}
+                            type="button"
+                            className={`portal-combo-item ${String(employeeId) === String(e.id) ? 'selected' : ''}`}
+                            onClick={() => {
+                              setEmployeeId(String(e.id));
+                              setEmpSearch(e.fullName);
+                              setEmpDropdownOpen(false);
+                            }}
+                          >
+                            {e.fullName}
+                          </button>
+                        ))}
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
 
           <div className="field">
             <span>Ngày muốn nghỉ *</span>
