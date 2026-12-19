@@ -797,6 +797,10 @@ test('Contract FR-026: Employee leave requests (/xin-nghi) apply on approval and
     const weekAfterApprove = await (await fetch(`${baseUrl}/api/weeks/${targetWeek}`)).json();
     assert.equal(weekAfterApprove.pendingLeaveRequestCount, 0);
     assert.equal(weekAfterApprove.dayGrid[my.id]['2'].status, 'OFF');
+    // All other 6 days in that week are automatically filled as WORK for Mỹ!
+    for (const d of ['0', '1', '3', '4', '5', '6']) {
+      assert.equal(weekAfterApprove.dayGrid[my.id][d].status, 'WORK');
+    }
 
     // 3. Run Group 3 auto-generate -> Mỹ MUST keep OFF on Wednesday (day 2) and Châu MUST NOT be OFF on Wednesday
     const autoRes = await fetch(`${baseUrl}/api/weeks/${targetWeek}/auto-generate`, {

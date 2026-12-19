@@ -1765,17 +1765,49 @@ export class ScheduleRepository {
       .prepare('UPDATE leave_requests SET status = ?, reviewed_at = ? WHERE id = ?')
       .run(status, now, numId);
 
-    // When APPROVED, immediately apply the requested LEAVE / OFF / NB onto that week's schedule!
+    // When APPROVED, immediately apply the requested LEAVE / OFF / NB onto that week's schedule
+    // AND auto-fill the employee's remaining empty days in that week as WORK (respecting fixedOffDay)!
     if (status === 'APPROVED') {
-      this.batchUpsertCells(row.week_start, [
+      const empId = Number(row.employee_id);
+      const reqDay = Number(row.day_index);
+      const emp = this.getEmployeeById(empId);
+      const existingRows = this.db
+        .prepare(
+          `SELECT day_index, status FROM shift_assignments
+           WHERE week_start = ? AND employee_id = ? AND shift_type = 'DAY'`
+        )
+        .all(row.week_start, empId);
+      const existingByDay = new Map(existingRows.map((r) => [Number(r.day_index), r.status]));
+
+      const updates = [
         {
-          employeeId: Number(row.employee_id),
-          dayIndex: Number(row.day_index),
+          employeeId: empId,
+          dayIndex: reqDay,
           shiftType: 'DAY',
           status: row.request_type,
           customLabel: null
         }
-      ]);
+      ];
+
+      if (emp.canWorkDay) {
+        for (let d = 0; d < 7; d += 1) {
+          if (d === reqDay) continue;
+          if (existingByDay.has(d)) continue;
+          const fillStatus =
+            emp.fixedOffDay !== null && emp.fixedOffDay !== undefined && Number(emp.fixedOffDay) === d
+              ? 'OFF'
+              : 'WORK';
+          updates.push({
+            employeeId: empId,
+            dayIndex: d,
+            shiftType: 'DAY',
+            status: fillStatus,
+            customLabel: null
+          });
+        }
+      }
+
+      this.batchUpsertCells(row.week_start, updates);
     }
 
     return this.listLeaveRequests().find((r) => r.id === numId);
