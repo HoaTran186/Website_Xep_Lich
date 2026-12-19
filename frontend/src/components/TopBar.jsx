@@ -58,12 +58,18 @@ export default function TopBar({
   return (
     <header className="topbar no-print">
       <div className="topbar-brand">
-        <div className="brand-icon">
-          <CalendarDays size={22} />
+        <div className="brand-logo-wrap">
+          <img
+            src="/logo-icon.png"
+            alt="Trung tâm Đào tạo & Sát hạch Lái xe Sông Tiền"
+            className="brand-logo-img"
+          />
         </div>
         <div>
-          <h1>LỊCH TRỰC TUẦN</h1>
-          <p>Xếp lịch nhân viên • Nghỉ bù (NB) xuyên tuần • Hạn chế nghỉ T7/CN</p>
+          <h1>
+            LỊCH TRỰC TUẦN <span className="brand-accent">SÔNG TIỀN</span>
+          </h1>
+          <p>Trung tâm Đào tạo &amp; Sát hạch Lái xe Sông Tiền</p>
         </div>
       </div>
 

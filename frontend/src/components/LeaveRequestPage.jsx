@@ -166,16 +166,16 @@ export default function LeaveRequestPage() {
   return (
     <div className="portal-shell">
       <div className="portal-card">
-        <div className="portal-header">
-          <div className="portal-brand">
-            <div className="brand-icon">
-              <CalendarDays size={20} />
-            </div>
-            <div>
-              <h1>ĐĂNG KÝ XIN NGHỈ</h1>
-              <p>Gửi ngày muốn nghỉ phép hoặc nghỉ trong tuần để hệ thống tự động sắp lịch</p>
-            </div>
-          </div>
+        <div className="portal-banner-wrap">
+          <img
+            src="/logo-banner.png"
+            alt="Trung tâm Đào tạo & Sát hạch Lái xe Sông Tiền"
+            className="portal-banner-img"
+          />
+        </div>
+        <div className="portal-header portal-header-centered">
+          <h1>ĐĂNG KÝ XIN NGHỈ</h1>
+          <p>Gửi ngày muốn nghỉ phép hoặc nghỉ trong tuần để hệ thống tự động sắp lịch</p>
         </div>
 
         <form className="portal-form" onSubmit={handleSubmit}>

@@ -28,17 +28,20 @@ export default function AdminLoginPage({ onSuccess, onGoToLeavePortal }) {
 
   return (
     <div className="portal-shell">
-      <div className="portal-card" style={{ maxWidth: 420 }}>
-        <div className="portal-header">
-          <div className="portal-brand">
-            <div className="brand-icon">
-              <Lock size={20} />
-            </div>
-            <div>
-              <h1>QUẢN TRỊ LỊCH TRỰC</h1>
-              <p>Khu vực dành riêng cho Quản trị viên (Admin)</p>
-            </div>
+      <div className="portal-card portal-card-login">
+        <div className="portal-banner-wrap">
+          <img
+            src="/logo-banner.png"
+            alt="Trung tâm Đào tạo & Sát hạch Lái xe Sông Tiền"
+            className="portal-banner-img"
+          />
+        </div>
+        <div className="portal-header portal-header-centered">
+          <div className="portal-title-pill">
+            <Lock size={14} />
+            <span>KHU VỰC QUẢN TRỊ VIÊN (ADMIN)</span>
           </div>
+          <p>Đăng nhập mật khẩu quản trị để xem và sắp xếp lịch trực tuần</p>
         </div>
 
         <form className="portal-form" onSubmit={handleSubmit}>
