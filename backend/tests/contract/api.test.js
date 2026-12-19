@@ -752,3 +752,136 @@ test('Contract FR-025: Pre-scheduled monthly_events (SH ST / SH CĐ / KTM) autom
     assert.equal(delRes.events.length, 1);
   });
 });
+
+test('Contract FR-026: Employee leave requests (/xin-nghi) apply on approval and are honored by auto-scheduler without pair conflicts', async () => {
+  await withTestServer(async (baseUrl) => {
+    const targetWeek = '2027-05-03'; // Monday 2027-05-03
+    const wednesdayDate = '2027-05-05'; // dayIndex 2 (Thứ 4)
+
+    const initialWeek = await (await fetch(`${baseUrl}/api/weeks/${targetWeek}`)).json();
+    const my = initialWeek.employees.find((e) => e.fullName === 'Mỹ');
+    const chau = initialWeek.employees.find((e) => e.fullName === 'Châu');
+    assert.ok(my && chau);
+
+    // 1. Employee Mỹ submits a weekday OFF request for Wednesday 2027-05-05
+    const createRes = await fetch(`${baseUrl}/api/leave-requests`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        employeeId: my.id,
+        requestDate: wednesdayDate,
+        requestType: 'OFF',
+        reason: 'Có việc gia đình'
+      })
+    });
+    assert.equal(createRes.status, 201);
+    const { request: created } = await createRes.json();
+    assert.equal(created.status, 'PENDING');
+    assert.equal(created.weekStart, targetWeek);
+    assert.equal(created.dayIndex, 2);
+
+    // Week roster should report 1 pending leave request
+    const weekWithPending = await (await fetch(`${baseUrl}/api/weeks/${targetWeek}`)).json();
+    assert.equal(weekWithPending.pendingLeaveRequestCount, 1);
+
+    // 2. Admin approves the request -> immediately writes OFF to Mỹ's Wednesday cell
+    const approveRes = await fetch(`${baseUrl}/api/leave-requests/${created.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'APPROVED', adminNote: 'Đồng ý' })
+    });
+    assert.equal(approveRes.status, 200);
+    const { request: approved } = await approveRes.json();
+    assert.equal(approved.status, 'APPROVED');
+
+    const weekAfterApprove = await (await fetch(`${baseUrl}/api/weeks/${targetWeek}`)).json();
+    assert.equal(weekAfterApprove.pendingLeaveRequestCount, 0);
+    assert.equal(weekAfterApprove.dayGrid[my.id]['2'].status, 'OFF');
+
+    // 3. Run Group 3 auto-generate -> Mỹ MUST keep OFF on Wednesday (day 2) and Châu MUST NOT be OFF on Wednesday
+    const autoRes = await fetch(`${baseUrl}/api/weeks/${targetWeek}/auto-generate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        targetGroups: ['NV_VAN_PHONG'],
+        generateNightShifts: false,
+        autoUseNb: true
+      })
+    });
+    assert.equal(autoRes.status, 200);
+    const autoWeek = await autoRes.json();
+    assert.equal(autoWeek.dayGrid[my.id]['2'].status, 'OFF');
+    assert.notEqual(autoWeek.dayGrid[chau.id]['2'].status, 'OFF');
+    const pairConflicts = autoWeek.evaluation.warnings.filter((w) => w.code === 'PAIR_SAME_DAY_OFF');
+    assert.equal(pairConflicts.length, 0);
+  });
+});
+
+test('Contract FR-027: Admin auth blocks anonymous access to schedule/admin APIs while keeping /xin-nghi public', async () => {
+  const db = createDatabase(':memory:');
+  seedDatabaseIfEmpty(db);
+  const repository = new ScheduleRepository(db);
+  const app = createApp({ repository, requireAdminAuth: true, adminPassword: 'secret-admin-pass' });
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  try {
+    // 1. Public employee endpoints work without token
+    const empRes = await fetch(`${baseUrl}/api/employees`);
+    assert.equal(empRes.status, 200);
+    const { employees } = await empRes.json();
+
+    const groupsRes = await fetch(`${baseUrl}/api/groups`);
+    assert.equal(groupsRes.status, 200);
+
+    const postLeaveRes = await fetch(`${baseUrl}/api/leave-requests`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        employeeId: employees[0].id,
+        requestDate: '2027-06-02',
+        requestType: 'OFF',
+        reason: 'Xin nghỉ việc cá nhân'
+      })
+    });
+    assert.equal(postLeaveRes.status, 201);
+    const { request: leaveReq } = await postLeaveRes.json();
+
+    // 2. Admin schedule & approval endpoints reject anonymous requests with 401
+    const unauthWeek = await fetch(`${baseUrl}/api/weeks/${SAMPLE_WEEK_START}`);
+    assert.equal(unauthWeek.status, 401);
+
+    const unauthApprove = await fetch(`${baseUrl}/api/leave-requests/${leaveReq.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'APPROVED' })
+    });
+    assert.equal(unauthApprove.status, 401);
+
+    // 3. Wrong password returns 401; correct password returns token and unlocks Admin APIs
+    const badLogin = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: 'wrong' })
+    });
+    assert.equal(badLogin.status, 401);
+
+    const goodLogin = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: 'secret-admin-pass' })
+    });
+    assert.equal(goodLogin.status, 200);
+    const { token } = await goodLogin.json();
+    assert.ok(token);
+
+    const authWeek = await fetch(`${baseUrl}/api/weeks/${SAMPLE_WEEK_START}`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    assert.equal(authWeek.status, 200);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    db.close();
+  }
+});

@@ -193,3 +193,11 @@ description: "Task list for feature 002-weekly-shift-scheduler"
 - [X] T074 Add `monthly_events` table, auto-merge/pre-fill hooks in `repository.js`, and `GET/PUT/DELETE /api/monthly-events` endpoints in `backend/src/`
 - [X] T075 Build `MonthlyEventsModal.jsx` and add `+ SH/KTM` trigger + event dots on `MiniCalendar.jsx`
 - [X] T076 Add FR-025 contract test, rebuild frontend, and restart server
+
+---
+
+## Phase 21: Employee Leave Request Portal & Auto-Scheduler Integration (FR-026)
+
+- [X] T077 Add `leave_requests` table, CRUD/review repository methods, Supabase backup inclusion, auto-scheduler `approvedRequestsByEmp` locking, and REST endpoints in `backend/src/`
+- [X] T078 Build standalone `/xin-nghi` portal (`LeaveRequestPage.jsx`), admin review modal (`LeaveRequestsModal.jsx`), and `TopBar` badge/trigger in `frontend/src/`
+- [X] T079 Add FR-026 contract test, rebuild frontend, and restart server

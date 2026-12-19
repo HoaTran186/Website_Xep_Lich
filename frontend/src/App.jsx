@@ -11,7 +11,10 @@ import {
   restoreFullBackup,
   updateGroup,
   updateEmployee,
-  fetchMonthlyEvents
+  fetchMonthlyEvents,
+  checkAdminAuth,
+  logoutAdmin,
+  getAdminToken
 } from './api/client.js';
 import { DEPARTMENT_GROUPS } from './constants/groups.js';
 import TopBar from './components/TopBar.jsx';
@@ -22,6 +25,9 @@ import AutoScheduleModal from './components/AutoScheduleModal.jsx';
 import EmployeeModal from './components/EmployeeModal.jsx';
 import ConstraintModal from './components/ConstraintModal.jsx';
 import MonthlyEventsModal from './components/MonthlyEventsModal.jsx';
+import LeaveRequestPage from './components/LeaveRequestPage.jsx';
+import LeaveRequestsModal from './components/LeaveRequestsModal.jsx';
+import AdminLoginPage from './components/AdminLoginPage.jsx';
 
 function getCurrentWeekStartIso() {
   const now = new Date();
@@ -46,6 +52,8 @@ function addDaysIso(isoDate, deltaDays) {
 }
 
 export default function App() {
+  const [routePath, setRoutePath] = useState(() => window.location.pathname);
+  const [authState, setAuthState] = useState({ checked: false, authenticated: false });
   const [weekStart, setWeekStart] = useState(INITIAL_WEEK_START);
   const [roster, setRoster] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -61,9 +69,23 @@ export default function App() {
   const [autoModalOpen, setAutoModalOpen] = useState(false);
   const [constraintModalOpen, setConstraintModalOpen] = useState(false);
   const [monthlyEventsModalOpen, setMonthlyEventsModalOpen] = useState(false);
+  const [leaveRequestsModalOpen, setLeaveRequestsModalOpen] = useState(false);
   const [monthlyEventsMap, setMonthlyEventsMap] = useState({});
   const [employeeModal, setEmployeeModal] = useState({ open: false, employeeId: null });
   const [exportingPdf, setExportingPdf] = useState(false);
+
+  const navigateTo = useCallback((nextPath) => {
+    if (window.location.pathname !== nextPath) {
+      window.history.pushState({}, '', nextPath);
+    }
+    setRoutePath(nextPath);
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => setRoutePath(window.location.pathname);
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   const showToast = useCallback((type, message, action = null) => {
     setToast({ type, message, action, id: Date.now() });
@@ -105,9 +127,29 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (routePath === '/xin-nghi') return;
+    let cancelled = false;
+    checkAdminAuth()
+      .then((res) => {
+        if (!cancelled) {
+          setAuthState({ checked: true, authenticated: Boolean(res.authenticated) });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setAuthState({ checked: true, authenticated: false });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [routePath]);
+
+  useEffect(() => {
+    if (routePath === '/xin-nghi' || !authState.checked || !authState.authenticated) return;
     loadWeek(INITIAL_WEEK_START);
     loadMonthlyEvents();
-  }, [loadWeek, loadMonthlyEvents]);
+  }, [routePath, authState.checked, authState.authenticated, loadWeek, loadMonthlyEvents]);
 
   const handleBatchCellChange = useCallback(
     async (updates) => {
@@ -274,7 +316,10 @@ export default function App() {
     if (!roster) return;
     setExportingPdf(true);
     try {
-      const res = await fetch(`/api/weeks/${encodeURIComponent(roster.weekStart)}/export/pdf`);
+      const token = getAdminToken();
+      const res = await fetch(`/api/weeks/${encodeURIComponent(roster.weekStart)}/export/pdf`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {}
+      });
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
         throw new Error(errData?.error?.message || `HTTP ${res.status}`);
@@ -345,7 +390,10 @@ export default function App() {
 
   const handleExportBackup = async () => {
     try {
-      const res = await fetch('/api/backup/export');
+      const token = getAdminToken();
+      const res = await fetch('/api/backup/export', {
+        headers: token ? { Authorization: `Bearer ${token}` } : {}
+      });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
@@ -470,6 +518,33 @@ export default function App() {
     };
   }, [roster, searchQuery, groupFilter, filterMode]);
 
+  if (routePath === '/xin-nghi') {
+    return <LeaveRequestPage />;
+  }
+
+  if (!authState.checked) {
+    return (
+      <div className="portal-shell">
+        <div className="loading-card">Đang kiểm tra phiên quản trị...</div>
+      </div>
+    );
+  }
+
+  if (!authState.authenticated) {
+    return (
+      <AdminLoginPage
+        onSuccess={() => setAuthState({ checked: true, authenticated: true })}
+        onGoToLeavePortal={() => navigateTo('/xin-nghi')}
+      />
+    );
+  }
+
+  const handleLogout = () => {
+    logoutAdmin();
+    setRoster(null);
+    setAuthState({ checked: true, authenticated: false });
+  };
+
   return (
     <div className="app-shell">
       <TopBar
@@ -478,6 +553,7 @@ export default function App() {
         employeeCount={roster?.employees?.length || 0}
         constraintCount={roster?.constraints?.length || 0}
         pairConflictCount={roster?.evaluation?.stats?.pairConflictCount || 0}
+        pendingLeaveRequestCount={roster?.pendingLeaveRequestCount || 0}
         undoCount={roster?.undoCount || 0}
         lastUndoLabel={roster?.lastUndoLabel || null}
         loading={loading || busy}
@@ -488,12 +564,14 @@ export default function App() {
         onCopyPrevWeek={handleCopyPrevWeek}
         onOpenEmployees={() => setEmployeeModal({ open: true, employeeId: null })}
         onOpenConstraints={() => setConstraintModalOpen(true)}
+        onOpenLeaveRequests={() => setLeaveRequestsModalOpen(true)}
         onExportPdf={handleExportPdf}
         exportingPdf={exportingPdf}
         onUndoWeek={handleUndoWeek}
         onExportBackup={handleExportBackup}
         onImportBackup={handleImportBackup}
         onClearWeek={handleClearWeek}
+        onLogout={handleLogout}
       />
 
       {toast && (
@@ -630,6 +708,14 @@ export default function App() {
           loadWeek(weekStart);
         }}
         onJumpToDate={(isoDate) => loadWeek(isoDate)}
+      />
+
+      <LeaveRequestsModal
+        open={leaveRequestsModalOpen}
+        onClose={() => setLeaveRequestsModalOpen(false)}
+        onChanged={() => loadWeek(weekStart)}
+        onOpenPortal={() => navigateTo('/xin-nghi')}
+        onNotify={showToast}
       />
     </div>
   );

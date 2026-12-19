@@ -12,7 +12,9 @@ import {
   Trash2,
   Undo2,
   Download,
-  Upload
+  Upload,
+  FileText,
+  LogOut
 } from 'lucide-react';
 
 function formatVnDate(isoDate) {
@@ -27,6 +29,7 @@ export default function TopBar({
   employeeCount,
   constraintCount = 0,
   pairConflictCount = 0,
+  pendingLeaveRequestCount = 0,
   undoCount = 0,
   lastUndoLabel = null,
   loading,
@@ -37,12 +40,14 @@ export default function TopBar({
   onCopyPrevWeek,
   onOpenEmployees,
   onOpenConstraints,
+  onOpenLeaveRequests,
   onExportPdf,
   exportingPdf = false,
   onUndoWeek,
   onExportBackup,
   onImportBackup,
-  onClearWeek
+  onClearWeek,
+  onLogout
 }) {
   const fileInputRef = useRef(null);
   const rangeLabel =
@@ -126,6 +131,17 @@ export default function TopBar({
         >
           <ShieldAlert size={15} />
           Ràng buộc ({constraintCount})
+        </button>
+
+        <button
+          type="button"
+          className={`btn ${pendingLeaveRequestCount > 0 ? 'btn-danger-solid' : 'btn-outline'}`}
+          onClick={onOpenLeaveRequests}
+          disabled={loading}
+          title="Xem & duyệt đơn xin nghỉ của nhân viên (hoặc lấy link /xin-nghi)"
+        >
+          <FileText size={15} />
+          Đơn xin nghỉ{pendingLeaveRequestCount > 0 ? ` (${pendingLeaveRequestCount})` : ''}
         </button>
 
         <button
@@ -215,6 +231,17 @@ export default function TopBar({
         >
           <Trash2 size={16} />
         </button>
+
+        {onLogout && (
+          <button
+            type="button"
+            className="btn btn-outline icon-btn"
+            onClick={onLogout}
+            title="Đăng xuất Quản trị viên (khóa màn hình bảng lịch)"
+          >
+            <LogOut size={15} />
+          </button>
+        )}
       </div>
     </header>
   );

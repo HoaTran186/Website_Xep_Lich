@@ -31,7 +31,8 @@ export function generateWeeklySchedule({
     avoidWeekendOff = true,
     nightShiftTarget = 2,
     generateNightShifts = true,
-    targetGroups = null
+    targetGroups = null,
+    approvedRequestsByEmp = {}
   } = options;
 
   const targetGroupSet =
@@ -105,6 +106,10 @@ export function generateWeeklySchedule({
         if (existingEmp[d]?.status === 'LEAVE') {
           offSet.add(d);
         }
+      }
+      const reqMap = approvedRequestsByEmp[emp.id] || {};
+      for (const dStr of Object.keys(reqMap)) {
+        offSet.add(Number(dStr));
       }
     }
     offDaysByEmp.set(emp.id, offSet);
@@ -195,6 +200,16 @@ export function generateWeeklySchedule({
           preservedSpecialCount++;
         }
       }
+      // Also lock any APPROVED employee day-off / NB / LEAVE requests for this week
+      const approvedMap = approvedRequestsByEmp[emp.id] || {};
+      for (const [dStr, reqType] of Object.entries(approvedMap)) {
+        const d = Number(dStr);
+        if (!lockedDays.has(d) && (reqType === 'OFF' || reqType === 'NB' || reqType === 'LEAVE')) {
+          statuses[d] = reqType;
+          lockedDays.add(d);
+          preservedSpecialCount++;
+        }
+      }
     }
 
     const prevOffDays = new Set();
@@ -256,7 +271,20 @@ export function generateWeeklySchedule({
       };
 
       const chosenOff = new Set();
-      if (hasFixedOffDay) {
+      const lockedOffCount = [...lockedDays].filter((d) => statuses[d] === 'OFF').length;
+      const lockedNbCount = [...lockedDays].filter((d) => statuses[d] === 'NB').length;
+      for (const d of lockedDays) {
+        if (statuses[d] === 'OFF' || statuses[d] === 'NB') {
+          chosenOff.add(d);
+          empOffSet.add(d);
+          weekdayOffLoad[d]++;
+          grpLoad[d]++;
+        }
+      }
+
+      if (lockedOffCount > 0) {
+        // Employee already has an approved weekly OFF day locked from leave_requests
+      } else if (hasFixedOffDay) {
         const fixedDay = Number(emp.fixedOffDay);
         if (!lockedDays.has(fixedDay) && !empExamDays.has(fixedDay)) {
           statuses[fixedDay] = 'OFF';
@@ -277,7 +305,7 @@ export function generateWeeklySchedule({
       }
 
       const openingNb = Number(openingNbByEmployee[emp.id] ?? emp.initialNbBalance ?? 0);
-      if (autoUseNb && openingNb >= 1 && leaveCount <= 4) {
+      if (autoUseNb && lockedNbCount === 0 && openingNb >= 1 && leaveCount <= 4) {
         const nbDay = pickBestOffDay(chosenOff);
         if (nbDay !== null) {
           statuses[nbDay] = 'NB';

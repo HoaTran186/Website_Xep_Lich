@@ -103,6 +103,23 @@ export function createDatabase(dbPath = ':memory:') {
       updated_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS leave_requests (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      employee_id INTEGER NOT NULL,
+      request_date TEXT NOT NULL,
+      week_start TEXT NOT NULL,
+      day_index INTEGER NOT NULL CHECK (day_index BETWEEN 0 AND 6),
+      request_type TEXT NOT NULL CHECK (request_type IN ('LEAVE', 'OFF', 'NB')),
+      reason TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED')),
+      created_at TEXT NOT NULL,
+      reviewed_at TEXT DEFAULT NULL,
+      FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_leave_requests_week
+      ON leave_requests (week_start, status);
+
     CREATE INDEX IF NOT EXISTS idx_assignments_week_type
       ON shift_assignments (week_start, shift_type);
     CREATE INDEX IF NOT EXISTS idx_assignments_emp_week

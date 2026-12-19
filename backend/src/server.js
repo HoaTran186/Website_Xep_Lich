@@ -19,7 +19,7 @@ const supabaseSync = createSupabaseSync(process.env.DATABASE_URL);
 // Hydrate from Supabase PostgreSQL before accepting traffic (when DATABASE_URL is configured)
 await supabaseSync.init(repository);
 
-const app = createApp({ repository, supabaseSync });
+const app = createApp({ repository, supabaseSync, requireAdminAuth: true });
 
 const server = app.listen(port, host, () => {
   const mode = supabaseSync.enabled ? 'Supabase PostgreSQL (auto-sync)' : `SQLite: ${dbPath}`;

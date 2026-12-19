@@ -872,12 +872,17 @@ export class ScheduleRepository {
       )
       .get(weekStart, weekStart);
 
+    const pendingReqRow = this.db
+      .prepare("SELECT COUNT(*) AS cnt FROM leave_requests WHERE status = 'PENDING'")
+      .get();
+
     return {
       weekStart,
       dates,
       exists: Boolean(weekRow),
       undoCount: Number(undoMeta?.cnt || 0),
       lastUndoLabel: undoMeta?.last_label || null,
+      pendingLeaveRequestCount: Number(pendingReqRow?.cnt || 0),
       meta: {
         ...meta,
         examDays,
@@ -1240,6 +1245,8 @@ export class ScheduleRepository {
       examDayTypes = getExamDayTypesFromLabels(dayLabels);
     }
 
+    const approvedRequestsByEmp = this.getApprovedLeaveRequestsMapForWeek(weekStart);
+
     const { updates, generationSummary } = generateWeeklySchedule({
       employees,
       existingDayGrid,
@@ -1254,7 +1261,8 @@ export class ScheduleRepository {
         avoidWeekendOff: options.avoidWeekendOff !== false,
         nightShiftTarget,
         generateNightShifts: options.generateNightShifts !== false,
-        targetGroups
+        targetGroups,
+        approvedRequestsByEmp
       }
     });
 
@@ -1613,6 +1621,157 @@ export class ScheduleRepository {
     };
   }
 
+  listLeaveRequests({ weekStart = null, status = null } = {}) {
+    const clauses = [];
+    const params = [];
+    if (weekStart) {
+      clauses.push('lr.week_start = ?');
+      params.push(normalizeWeekStart(weekStart));
+    }
+    if (status && ['PENDING', 'APPROVED', 'REJECTED'].includes(status)) {
+      clauses.push('lr.status = ?');
+      params.push(status);
+    }
+    const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+    const rows = this.db
+      .prepare(
+        `SELECT lr.*, e.full_name AS employee_name, e.short_name AS employee_short_name, e.department_group
+         FROM leave_requests lr
+         JOIN employees e ON e.id = lr.employee_id
+         ${whereSql}
+         ORDER BY CASE lr.status WHEN 'PENDING' THEN 0 WHEN 'APPROVED' THEN 1 ELSE 2 END, lr.created_at DESC`
+      )
+      .all(...params);
+    return rows.map((r) => ({
+      id: Number(r.id),
+      employeeId: Number(r.employee_id),
+      employeeName: r.employee_name,
+      employeeShortName: r.employee_short_name,
+      departmentGroup: r.department_group || 'NV_VAN_PHONG',
+      requestDate: r.request_date,
+      weekStart: r.week_start,
+      dayIndex: Number(r.day_index),
+      requestType: r.request_type,
+      reason: r.reason || '',
+      status: r.status,
+      createdAt: r.created_at,
+      reviewedAt: r.reviewed_at || null
+    }));
+  }
+
+  getApprovedLeaveRequestsMapForWeek(weekStart) {
+    const rows = this.db
+      .prepare(
+        `SELECT employee_id, day_index, request_type
+         FROM leave_requests
+         WHERE week_start = ? AND status = 'APPROVED'`
+      )
+      .all(weekStart);
+    const map = {};
+    for (const r of rows) {
+      const empId = Number(r.employee_id);
+      if (!map[empId]) map[empId] = {};
+      map[empId][Number(r.day_index)] = r.request_type;
+    }
+    return map;
+  }
+
+  createLeaveRequest(input = {}) {
+    const empId = Number(input.employeeId);
+    const emp = this.getEmployeeById(empId);
+    if (!emp.active) {
+      throw new ValidationError('Nhân viên không hoạt động', ['Nhân viên này hiện đang bị ẩn']);
+    }
+    const requestDate = typeof input.requestDate === 'string' ? input.requestDate.trim() : '';
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(requestDate)) {
+      throw new ValidationError('Ngày xin nghỉ không hợp lệ', ['requestDate phải có định dạng YYYY-MM-DD']);
+    }
+    const requestType = input.requestType;
+    if (!['LEAVE', 'OFF', 'NB'].includes(requestType)) {
+      throw new ValidationError('Loại xin nghỉ không hợp lệ', [
+        'requestType phải là LEAVE (Nghỉ phép P), OFF (Nghỉ ngày trong tuần), hoặc NB (Nghỉ bù)'
+      ]);
+    }
+    const reason = typeof input.reason === 'string' ? input.reason.trim().slice(0, 300) : '';
+    if (reason.length < 1) {
+      throw new ValidationError('Thiếu lý do xin nghỉ', ['Vui lòng nhập lý do xin nghỉ']);
+    }
+
+    const weekStart = normalizeWeekStart(requestDate);
+    const dates = getWeekDates(weekStart);
+    const dayIndex = dates.indexOf(requestDate);
+    if (dayIndex < 0) {
+      throw new ValidationError('Ngày xin nghỉ không hợp lệ', ['Không xác định được thứ trong tuần']);
+    }
+
+    const duplicate = this.db
+      .prepare(
+        `SELECT id FROM leave_requests
+         WHERE employee_id = ? AND request_date = ? AND status IN ('PENDING', 'APPROVED')`
+      )
+      .get(emp.id, requestDate);
+    if (duplicate) {
+      throw new ConflictError(
+        `${emp.fullName} đã có đơn xin nghỉ ngày ${requestDate.split('-').reverse().join('/')} rồi.`
+      );
+    }
+
+    const now = new Date().toISOString();
+    const res = this.db
+      .prepare(
+        `INSERT INTO leave_requests
+         (employee_id, request_date, week_start, day_index, request_type, reason, status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'PENDING', ?)`
+      )
+      .run(emp.id, requestDate, weekStart, dayIndex, requestType, reason, now);
+
+    return this.listLeaveRequests().find((r) => r.id === Number(res.lastInsertRowid));
+  }
+
+  reviewLeaveRequest(id, input = {}) {
+    const numId = Number(id);
+    const row = this.db.prepare('SELECT * FROM leave_requests WHERE id = ?').get(numId);
+    if (!row) {
+      throw new NotFoundError(`Không tìm thấy đơn xin nghỉ #${numId}`);
+    }
+    const status = input.status;
+    if (status !== 'APPROVED' && status !== 'REJECTED') {
+      throw new ValidationError('Trạng thái duyệt không hợp lệ', [
+        'status phải là APPROVED hoặc REJECTED'
+      ]);
+    }
+
+    const now = new Date().toISOString();
+    this.db
+      .prepare('UPDATE leave_requests SET status = ?, reviewed_at = ? WHERE id = ?')
+      .run(status, now, numId);
+
+    // When APPROVED, immediately apply the requested LEAVE / OFF / NB onto that week's schedule!
+    if (status === 'APPROVED') {
+      this.batchUpsertCells(row.week_start, [
+        {
+          employeeId: Number(row.employee_id),
+          dayIndex: Number(row.day_index),
+          shiftType: 'DAY',
+          status: row.request_type,
+          customLabel: null
+        }
+      ]);
+    }
+
+    return this.listLeaveRequests().find((r) => r.id === numId);
+  }
+
+  deleteLeaveRequest(id) {
+    const numId = Number(id);
+    const row = this.db.prepare('SELECT id FROM leave_requests WHERE id = ?').get(numId);
+    if (!row) {
+      throw new NotFoundError(`Không tìm thấy đơn xin nghỉ #${numId}`);
+    }
+    this.db.prepare('DELETE FROM leave_requests WHERE id = ?').run(numId);
+    return { deleted: true, id: numId };
+  }
+
   exportFullBackup() {
     const departmentGroups = this.db
       .prepare('SELECT * FROM department_groups ORDER BY display_order ASC')
@@ -1632,6 +1791,9 @@ export class ScheduleRepository {
     const monthlyEvents = this.db
       .prepare('SELECT * FROM monthly_events ORDER BY event_date ASC')
       .all();
+    const leaveRequests = this.db
+      .prepare('SELECT * FROM leave_requests ORDER BY id ASC')
+      .all();
     const appMeta = this.db
       .prepare('SELECT * FROM app_meta ORDER BY key ASC')
       .all();
@@ -1647,6 +1809,7 @@ export class ScheduleRepository {
         weeks,
         shiftAssignments,
         monthlyEvents,
+        leaveRequests,
         appMeta
       }
     };
@@ -1665,6 +1828,7 @@ export class ScheduleRepository {
       weeks = [],
       shiftAssignments = [],
       monthlyEvents = [],
+      leaveRequests = [],
       appMeta = []
     } = backup.data;
 
@@ -1789,6 +1953,29 @@ export class ScheduleRepository {
             ev.label,
             ev.note || '',
             ev.updated_at || new Date().toISOString()
+          );
+        }
+      }
+
+      if (Array.isArray(leaveRequests)) {
+        this.db.exec('DELETE FROM leave_requests;');
+        const insReq = this.db.prepare(
+          `INSERT INTO leave_requests
+           (id, employee_id, request_date, week_start, day_index, request_type, reason, status, created_at, reviewed_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        );
+        for (const lr of leaveRequests) {
+          insReq.run(
+            Number(lr.id),
+            Number(lr.employee_id ?? lr.employeeId),
+            lr.request_date ?? lr.requestDate,
+            lr.week_start ?? lr.weekStart,
+            Number(lr.day_index ?? lr.dayIndex),
+            lr.request_type ?? lr.requestType,
+            lr.reason || '',
+            lr.status || 'PENDING',
+            lr.created_at || lr.createdAt || new Date().toISOString(),
+            lr.reviewed_at ?? lr.reviewedAt ?? null
           );
         }
       }

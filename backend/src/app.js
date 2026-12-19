@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,8 +9,33 @@ import { buildWeeklyRosterPdfBuffer } from './pdf/roster-pdf.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_FRONTEND_DIST = path.resolve(__dirname, '../../frontend/dist');
 
-export function createApp({ repository, supabaseSync = null, frontendDistDir = DEFAULT_FRONTEND_DIST }) {
+function buildAdminToken(password) {
+  return crypto
+    .createHmac('sha256', 'website-xep-lich-admin-v1')
+    .update(String(password || 'admin123'))
+    .digest('hex');
+}
+
+function extractAuthToken(req) {
+  const auth = req.headers.authorization || '';
+  if (auth.startsWith('Bearer ')) {
+    return auth.slice(7).trim();
+  }
+  if (typeof req.query?.token === 'string' && req.query.token.trim()) {
+    return req.query.token.trim();
+  }
+  return '';
+}
+
+export function createApp({
+  repository,
+  supabaseSync = null,
+  frontendDistDir = DEFAULT_FRONTEND_DIST,
+  requireAdminAuth = false,
+  adminPassword = process.env.ADMIN_PASSWORD || 'admin123'
+}) {
   const app = express();
+  const expectedToken = buildAdminToken(adminPassword);
   app.use(express.json({ limit: '10mb' }));
 
   // Auto-persist to Supabase PostgreSQL after any successful mutating API request
@@ -30,7 +56,7 @@ export function createApp({ repository, supabaseSync = null, frontendDistDir = D
   app.use((req, res, next) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
     if (req.method === 'OPTIONS') {
       return res.status(204).end();
     }
@@ -44,6 +70,39 @@ export function createApp({ repository, supabaseSync = null, frontendDistDir = D
       : { storage: 'local-sqlite', supabaseConnected: false, lastSyncedAt: null, lastError: null };
     res.json({ status: 'ok', dbReady: true, ...syncStatus });
   });
+
+  // FR-027: Admin Authentication
+  app.post('/api/auth/login', (req, res) => {
+    const password = String(req.body?.password || '');
+    if (!password || password !== String(adminPassword)) {
+      return res.status(401).json({
+        error: { code: 'INVALID_PASSWORD', message: 'Mật khẩu quản trị không đúng.' }
+      });
+    }
+    return res.json({ authenticated: true, token: expectedToken });
+  });
+
+  app.get('/api/auth/me', (req, res) => {
+    const authenticated = !requireAdminAuth || extractAuthToken(req) === expectedToken;
+    res.json({ authenticated, authRequired: Boolean(requireAdminAuth) });
+  });
+
+  // Protect all Admin API routes (allow public employee /xin-nghi endpoints)
+  if (requireAdminAuth) {
+    app.use('/api', (req, res, next) => {
+      const p = req.path;
+      const m = req.method;
+      const isPublic =
+        (m === 'GET' &&
+          (p === '/health' || p === '/auth/me' || p === '/employees' || p === '/groups' || p === '/leave-requests')) ||
+        (m === 'POST' && (p === '/auth/login' || p === '/leave-requests'));
+      if (isPublic) return next();
+      if (extractAuthToken(req) === expectedToken) return next();
+      return res.status(401).json({
+        error: { code: 'UNAUTHORIZED', message: 'Chỉ quản trị viên (Admin) mới có quyền truy cập.' }
+      });
+    });
+  }
 
   // Department Groups (FR-020: editable group names)
   app.get('/api/groups', (_req, res, next) => {
@@ -261,6 +320,45 @@ export function createApp({ repository, supabaseSync = null, frontendDistDir = D
     try {
       const result = repository.deleteMonthlyEvent(req.params.date);
       res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // FR-026: Employee Leave / Day-Off Requests Portal
+  app.get('/api/leave-requests', (req, res, next) => {
+    try {
+      const weekStart = typeof req.query.weekStart === 'string' ? req.query.weekStart : null;
+      const status = typeof req.query.status === 'string' ? req.query.status : null;
+      const requests = repository.listLeaveRequests({ weekStart, status });
+      const pendingCount = requests.filter((r) => r.status === 'PENDING').length;
+      res.json({ requests, pendingCount });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/leave-requests', (req, res, next) => {
+    try {
+      const request = repository.createLeaveRequest(req.body || {});
+      res.status(201).json({ request });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.patch('/api/leave-requests/:id', (req, res, next) => {
+    try {
+      const request = repository.reviewLeaveRequest(req.params.id, req.body || {});
+      res.json({ request });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.delete('/api/leave-requests/:id', (req, res, next) => {
+    try {
+      res.json(repository.deleteLeaveRequest(req.params.id));
     } catch (err) {
       next(err);
     }

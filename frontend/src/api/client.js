@@ -1,9 +1,36 @@
 const API_BASE = '/api';
+const ADMIN_TOKEN_KEY = 'website_xep_lich_admin_token';
+
+export function getAdminToken() {
+  try {
+    return window.localStorage.getItem(ADMIN_TOKEN_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setAdminToken(token) {
+  try {
+    if (token) {
+      window.localStorage.setItem(ADMIN_TOKEN_KEY, token);
+    } else {
+      window.localStorage.removeItem(ADMIN_TOKEN_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function logoutAdmin() {
+  setAdminToken('');
+}
 
 async function request(url, options = {}) {
+  const token = getAdminToken();
   const res = await fetch(`${API_BASE}${url}`, {
     headers: {
       'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(options.headers || {})
     },
     ...options
@@ -20,6 +47,19 @@ async function request(url, options = {}) {
     throw err;
   }
   return data;
+}
+
+export async function loginAdmin(password) {
+  const data = await request('/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ password })
+  });
+  if (data.token) setAdminToken(data.token);
+  return data;
+}
+
+export function checkAdminAuth() {
+  return request('/auth/me');
 }
 
 export function fetchWeeks() {
@@ -157,6 +197,34 @@ export function saveMonthlyEvent(date, payload) {
 
 export function deleteMonthlyEvent(date) {
   return request(`/monthly-events/${encodeURIComponent(date)}`, {
+    method: 'DELETE'
+  });
+}
+
+export function fetchLeaveRequests({ weekStart = null, status = null } = {}) {
+  const params = new URLSearchParams();
+  if (weekStart) params.set('weekStart', weekStart);
+  if (status) params.set('status', status);
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  return request(`/leave-requests${qs}`);
+}
+
+export function createLeaveRequest(payload) {
+  return request('/leave-requests', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export function reviewLeaveRequest(id, status) {
+  return request(`/leave-requests/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ status })
+  });
+}
+
+export function deleteLeaveRequest(id) {
+  return request(`/leave-requests/${encodeURIComponent(id)}`, {
     method: 'DELETE'
   });
 }
