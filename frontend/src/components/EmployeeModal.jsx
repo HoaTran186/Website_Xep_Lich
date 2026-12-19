@@ -134,9 +134,10 @@ export default function EmployeeModal({
     setSaving(true);
     setError('');
     try {
+      const cleanName = form.fullName.trim();
       const payload = {
-        fullName: form.fullName.trim(),
-        shortName: form.shortName.trim() || form.fullName.trim(),
+        fullName: cleanName,
+        shortName: cleanName,
         departmentGroup: form.departmentGroup,
         canWorkDay: form.canWorkDay,
         canWorkNight: form.canWorkNight,
@@ -453,22 +454,20 @@ export default function EmployeeModal({
             {error && <div className="form-error">{error}</div>}
 
             <div className="form-grid-2">
-              <label className="field">
-                <span>Tên hiển thị cột GV/NV *</span>
+              <label className="field" style={{ gridColumn: '1 / -1' }}>
+                <span>Tên nhân viên (GV/NV) *</span>
                 <input
                   required
                   value={form.fullName}
-                  onChange={(e) => setForm({ ...form, fullName: e.target.value })}
+                  onChange={(e) => {
+                    const nextFull = e.target.value;
+                    setForm((prev) => ({
+                      ...prev,
+                      fullName: nextFull,
+                      shortName: nextFull
+                    }));
+                  }}
                   placeholder="VD: Thiên Hòa"
-                />
-              </label>
-
-              <label className="field">
-                <span>Tên ngắn trong ô lịch</span>
-                <input
-                  value={form.shortName}
-                  onChange={(e) => setForm({ ...form, shortName: e.target.value })}
-                  placeholder="Để trống sẽ lấy theo tên chính"
                 />
               </label>
 

@@ -276,12 +276,19 @@ export class ScheduleRepository {
       errors.push('fullName must be a non-empty string (1–100 characters)');
     }
 
-    const shortName =
+    let shortName =
       input.shortName !== undefined
         ? typeof input.shortName === 'string'
           ? input.shortName.trim()
           : ''
         : existing.shortName;
+    if (
+      fullName !== existing.fullName &&
+      shortName === existing.shortName &&
+      existing.shortName === existing.fullName
+    ) {
+      shortName = fullName;
+    }
     if (shortName.length < 1 || shortName.length > 40) {
       errors.push('shortName must be a non-empty string (1–40 characters)');
     }
@@ -417,6 +424,18 @@ export class ScheduleRepository {
         active,
         existing.id
       );
+
+    if (shortName !== existing.shortName || fullName !== existing.fullName) {
+      this.db
+        .prepare(
+          `UPDATE shift_assignments
+           SET custom_label = NULL
+           WHERE employee_id = ?
+             AND custom_label IS NOT NULL
+             AND (custom_label = ? OR custom_label = ?)`
+        )
+        .run(existing.id, existing.shortName, existing.fullName);
+    }
 
     return this.getEmployeeById(existing.id);
   }
