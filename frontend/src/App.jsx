@@ -28,6 +28,7 @@ import MonthlyEventsModal from './components/MonthlyEventsModal.jsx';
 import LeaveRequestPage from './components/LeaveRequestPage.jsx';
 import LeaveRequestsModal from './components/LeaveRequestsModal.jsx';
 import AdminLoginPage from './components/AdminLoginPage.jsx';
+import MobileScheduleView from './components/MobileScheduleView.jsx';
 
 function getCurrentWeekStartIso() {
   const now = new Date();
@@ -73,6 +74,9 @@ export default function App() {
   const [monthlyEventsMap, setMonthlyEventsMap] = useState({});
   const [employeeModal, setEmployeeModal] = useState({ open: false, employeeId: null });
   const [exportingPdf, setExportingPdf] = useState(false);
+  const [mobileViewMode, setMobileViewMode] = useState(() =>
+    typeof window !== 'undefined' && window.innerWidth <= 768 ? 'DAY' : 'TABLE'
+  );
 
   const navigateTo = useCallback((nextPath) => {
     if (window.location.pathname !== nextPath) {
@@ -647,8 +651,35 @@ export default function App() {
           </div>
         )}
 
+        <div className="mobile-view-toggle-bar no-print">
+          <button
+            type="button"
+            className={`mvt-btn ${mobileViewMode === 'DAY' ? 'active' : ''}`}
+            onClick={() => setMobileViewMode('DAY')}
+          >
+            📱 Xếp nhanh theo ngày
+          </button>
+          <button
+            type="button"
+            className={`mvt-btn ${mobileViewMode === 'TABLE' ? 'active' : ''}`}
+            onClick={() => setMobileViewMode('TABLE')}
+          >
+            📊 Xem bảng cả tuần
+          </button>
+        </div>
+
         {loading && !roster ? (
           <div className="loading-card">Đang tải bảng lịch tuần...</div>
+        ) : mobileViewMode === 'DAY' ? (
+          <MobileScheduleView
+            roster={roster}
+            dayEmployees={filteredDayEmployees}
+            nightEmployees={filteredNightEmployees}
+            onApplyCells={handleBatchCellChange}
+            onToggleExamDay={handleToggleExamDay}
+            onAutoGenerateGroup={handleAutoGenerateGroup}
+            onEditEmployee={(empId) => setEmployeeModal({ open: true, employeeId: empId })}
+          />
         ) : (
           <ScheduleTable
             roster={roster}
