@@ -181,6 +181,16 @@ export function createDatabase(dbPath = ':memory:') {
     `);
   }
 
+  const lrCols = new Set(
+    db
+      .prepare('PRAGMA table_info(leave_requests)')
+      .all()
+      .map((c) => c.name)
+  );
+  if (!lrCols.has('prev_cells_json')) {
+    db.exec("ALTER TABLE leave_requests ADD COLUMN prev_cells_json TEXT DEFAULT NULL;");
+  }
+
   // Safe idempotent migrations for existing SQLite databases
   const empCols = new Set(
     db

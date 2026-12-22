@@ -992,8 +992,30 @@ test('Contract FR-028: Multi-day cross-week leave, pre-check (NB block + exam/pa
     ).json();
     assert.equal(sumAfterRevoke.summary.annualLeaveUsed, 0);
 
+    // Both weeks restored to completely blank (auto-filled WORK cells also cleared)
+    const w1After = await (await fetch(`${baseUrl}/api/weeks/2027-07-05`)).json();
+    const w2After = await (await fetch(`${baseUrl}/api/weeks/2027-07-12`)).json();
+    assert.equal(Object.keys(w1After.dayGrid[my.id] || {}).length, 0);
+    assert.equal(Object.keys(w2After.dayGrid[my.id] || {}).length, 0);
+
     // 8. Logs recorded CREATED -> APPROVED -> CANCELLED
     const logsRes = await (await fetch(`${baseUrl}/api/leave-requests/${multiReq.id}/logs`)).json();
     assert.equal(logsRes.logs.length, 3);
+
+    // 9. OFF request for the current week is blocked (must be submitted before Sunday of the preceding week)
+    const now = new Date();
+    const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const sameWeekOff = await fetch(`${baseUrl}/api/leave-requests`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        employeeId: my.id,
+        startDate: todayIso,
+        endDate: todayIso,
+        requestType: 'OFF',
+        reason: 'Xin nghỉ trong tuần hiện tại'
+      })
+    });
+    assert.equal(sameWeekOff.status, 400);
   });
 });

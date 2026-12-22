@@ -1808,10 +1808,18 @@ export class ScheduleRepository {
       );
     }
 
-    // 3. Past date warning
+    // 3. Past date warning & OFF-must-be-submitted-before-target-week rule
     const now = new Date();
     const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-    if (dates.some((d) => d < todayIso)) {
+    const currentWeekStart = normalizeWeekStart(todayIso);
+    if (requestType === 'OFF') {
+      const hasCurrentOrPastWeek = dates.some((d) => normalizeWeekStart(d) <= currentWeekStart);
+      if (hasCurrentOrPastWeek) {
+        errors.push(
+          'Đơn Nghỉ ngày trong tuần phải gửi trước khi tuần đó bắt đầu (chậm nhất hết Chủ nhật tuần trước). Không thể gửi cho tuần hiện tại — nếu nghỉ đột xuất, vui lòng chọn Nghỉ phép năm (P) hoặc Nghỉ bù (NB).'
+        );
+      }
+    } else if (dates.some((d) => d < todayIso)) {
       warnings.push('Có ngày bạn chọn đã qua — đơn sẽ được gửi dạng bổ sung để quản trị xem xét.');
     }
 
@@ -2110,13 +2118,19 @@ export class ScheduleRepository {
         daysByWeek.get(ws).add(dIdx);
       }
 
+      const prevSnapshot = {};
       for (const [ws, reqDaySet] of daysByWeek.entries()) {
         const existingRows = this.db
           .prepare(
-            `SELECT day_index, status FROM shift_assignments
+            `SELECT day_index, status, custom_label FROM shift_assignments
              WHERE week_start = ? AND employee_id = ? AND shift_type = 'DAY'`
           )
           .all(ws, empId);
+        prevSnapshot[ws] = existingRows.map((r) => ({
+          dayIndex: Number(r.day_index),
+          status: r.status,
+          customLabel: r.custom_label ?? null
+        }));
         const existingByDay = new Map(existingRows.map((r) => [Number(r.day_index), r.status]));
 
         const updates = [];
@@ -2150,6 +2164,10 @@ export class ScheduleRepository {
 
         this.batchUpsertCells(ws, updates);
       }
+
+      this.db
+        .prepare('UPDATE leave_requests SET prev_cells_json = ? WHERE id = ?')
+        .run(JSON.stringify(prevSnapshot), numId);
     }
 
     this._logLeaveRequest(numId, status, 'ADMIN', adminNote || (status === 'APPROVED' ? 'Đã duyệt & đưa vào lịch' : ''));
@@ -2174,21 +2192,39 @@ export class ScheduleRepository {
     const now = new Date().toISOString();
     const cleanNote = String(note || '').trim().slice(0, 300);
 
-    // If revoking an APPROVED request, revert its OFF/LEAVE/NB cells in shift_assignments
-    // so annual leave & NB balances refund automatically!
+    // If revoking an APPROVED request, restore the employee's exact pre-approval cells
+    // for every touched week (clearing both the leave cell and all auto-filled WORK cells)!
     if (row.status === 'APPROVED') {
       const empId = Number(row.employee_id);
       const sDate = row.start_date || row.request_date;
       const eDate = row.end_date || row.request_date;
       const dates = this._expandDateRange(sDate, eDate);
-      const delStmt = this.db.prepare(
+      const touchedWeeks = [...new Set(dates.map((d) => normalizeWeekStart(d)))];
+
+      let prevSnapshot = null;
+      if (row.prev_cells_json) {
+        try {
+          prevSnapshot = JSON.parse(row.prev_cells_json);
+        } catch {
+          prevSnapshot = null;
+        }
+      }
+
+      const delWeekStmt = this.db.prepare(
         `DELETE FROM shift_assignments
-         WHERE week_start = ? AND employee_id = ? AND day_index = ? AND shift_type = 'DAY' AND status = ?`
+         WHERE week_start = ? AND employee_id = ? AND shift_type = 'DAY'`
       );
-      for (const d of dates) {
-        const ws = normalizeWeekStart(d);
-        const dIdx = getWeekDates(ws).indexOf(d);
-        delStmt.run(ws, empId, dIdx, row.request_type);
+      const insCellStmt = this.db.prepare(
+        `INSERT INTO shift_assignments (week_start, employee_id, day_index, shift_type, status, custom_label)
+         VALUES (?, ?, ?, 'DAY', ?, ?)`
+      );
+
+      for (const ws of touchedWeeks) {
+        delWeekStmt.run(ws, empId);
+        const restoredCells = Array.isArray(prevSnapshot?.[ws]) ? prevSnapshot[ws] : [];
+        for (const c of restoredCells) {
+          insCellStmt.run(ws, empId, Number(c.dayIndex), c.status, c.customLabel ?? null);
+        }
       }
     }
 
