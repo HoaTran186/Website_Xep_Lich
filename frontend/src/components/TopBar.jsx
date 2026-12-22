@@ -84,14 +84,22 @@ export default function TopBar({
           <ChevronLeft size={18} />
         </button>
 
-        <div className="week-pill">
+        <div className="week-pill" title="Chọn ngày bất kỳ để chuyển đến tuần tương ứng">
           <span className="week-range">{rangeLabel}</span>
+          <CalendarDays size={15} className="week-cal-icon" />
           <input
             type="date"
             className="week-date-input"
             value={weekStart}
             onChange={(e) => e.target.value && onPickDate(e.target.value)}
-            title="Chọn ngày bất kỳ để chuyển đến tuần tương ứng"
+            onClick={(e) => {
+              try {
+                e.currentTarget.showPicker?.();
+              } catch {
+                // ignore
+              }
+            }}
+            aria-label="Chọn ngày để chuyển tuần"
           />
         </div>
 
