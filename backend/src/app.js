@@ -94,8 +94,14 @@ export function createApp({
       const m = req.method;
       const isPublic =
         (m === 'GET' &&
-          (p === '/health' || p === '/auth/me' || p === '/employees' || p === '/groups' || p === '/leave-requests')) ||
-        (m === 'POST' && (p === '/auth/login' || p === '/leave-requests'));
+          (p === '/health' ||
+            p === '/auth/me' ||
+            p === '/employees' ||
+            /^\/employees\/\d+\/leave-summary$/.test(p) ||
+            p === '/groups' ||
+            p === '/leave-requests')) ||
+        (m === 'POST' && (p === '/auth/login' || p === '/leave-requests' || p === '/leave-requests/check')) ||
+        (m === 'PATCH' && /^\/leave-requests\/\d+\/cancel$/.test(p));
       if (isPublic) return next();
       if (extractAuthToken(req) === expectedToken) return next();
       return res.status(401).json({
@@ -326,6 +332,25 @@ export function createApp({
   });
 
   // FR-026: Employee Leave / Day-Off Requests Portal
+  app.get('/api/employees/:id/leave-summary', (req, res, next) => {
+    try {
+      const year = req.query.year ? Number(req.query.year) : new Date().getFullYear();
+      const summary = repository.getEmployeeLeaveSummary(req.params.id, year);
+      res.json({ summary });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/leave-requests/check', (req, res, next) => {
+    try {
+      const result = repository.checkLeaveRequest(req.body || {});
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
   app.get('/api/leave-requests', (req, res, next) => {
     try {
       const weekStart = typeof req.query.weekStart === 'string' ? req.query.weekStart : null;
@@ -338,10 +363,32 @@ export function createApp({
     }
   });
 
+  app.get('/api/leave-requests/:id/logs', (req, res, next) => {
+    try {
+      const logs = repository.getLeaveRequestLogs(req.params.id);
+      res.json({ logs });
+    } catch (err) {
+      next(err);
+    }
+  });
+
   app.post('/api/leave-requests', (req, res, next) => {
     try {
       const request = repository.createLeaveRequest(req.body || {});
       res.status(201).json({ request });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.patch('/api/leave-requests/:id/cancel', (req, res, next) => {
+    try {
+      const isAdmin = !requireAdminAuth || extractAuthToken(req) === expectedToken;
+      const request = repository.cancelLeaveRequest(req.params.id, {
+        actor: isAdmin ? 'ADMIN' : 'EMPLOYEE',
+        note: req.body?.note || ''
+      });
+      res.json({ request });
     } catch (err) {
       next(err);
     }

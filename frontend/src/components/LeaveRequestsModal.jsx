@@ -8,11 +8,15 @@ import {
   ExternalLink,
   CheckCircle2,
   Clock,
-  XCircle
+  XCircle,
+  Ban,
+  RotateCcw
 } from 'lucide-react';
 import {
   fetchLeaveRequests,
+  fetchEmployeeLeaveSummary,
   reviewLeaveRequest,
+  cancelLeaveRequest,
   deleteLeaveRequest
 } from '../api/client.js';
 
@@ -23,6 +27,15 @@ function formatDateVi(iso) {
   return iso.split('-').reverse().join('/');
 }
 
+function formatRangeVi(r) {
+  const s = r.startDate || r.requestDate;
+  const e = r.endDate || r.requestDate;
+  if (!e || s === e) {
+    return `${DAY_NAMES[r.dayIndex]} • ${formatDateVi(s)}`;
+  }
+  return `${formatDateVi(s)} → ${formatDateVi(e)} (${r.totalDays || 1} ngày)`;
+}
+
 export default function LeaveRequestsModal({
   open,
   onClose,
@@ -31,14 +44,36 @@ export default function LeaveRequestsModal({
   onNotify
 }) {
   const [requests, setRequests] = useState([]);
+  const [summariesByEmp, setSummariesByEmp] = useState({});
   const [filter, setFilter] = useState('PENDING');
   const [busyId, setBusyId] = useState(null);
+  const [rejectingId, setRejectingId] = useState(null);
+  const [rejectNote, setRejectNote] = useState('');
   const [error, setError] = useState('');
 
   const loadRequests = async () => {
     try {
       const res = await fetchLeaveRequests();
-      setRequests(res.requests || []);
+      const list = res.requests || [];
+      setRequests(list);
+
+      // Fetch live leave/NB summary for unique employees in the list
+      const empIds = [...new Set(list.map((r) => r.employeeId))];
+      const entries = await Promise.all(
+        empIds.map(async (id) => {
+          try {
+            const sRes = await fetchEmployeeLeaveSummary(id);
+            return [id, sRes.summary];
+          } catch {
+            return [id, null];
+          }
+        })
+      );
+      const map = {};
+      for (const [id, sum] of entries) {
+        if (sum) map[id] = sum;
+      }
+      setSummariesByEmp(map);
     } catch (err) {
       setError(err.message);
     }
@@ -47,6 +82,8 @@ export default function LeaveRequestsModal({
   useEffect(() => {
     if (!open) return;
     setError('');
+    setRejectingId(null);
+    setRejectNote('');
     loadRequests();
   }, [open]);
 
@@ -63,18 +100,16 @@ export default function LeaveRequestsModal({
     }
   };
 
-  const handleReview = async (req, nextStatus) => {
+  const handleApprove = async (req) => {
     setBusyId(req.id);
     setError('');
     try {
-      await reviewLeaveRequest(req.id, nextStatus);
+      await reviewLeaveRequest(req.id, 'APPROVED', '');
       await loadRequests();
       onChanged?.();
       onNotify?.(
         'ok',
-        nextStatus === 'APPROVED'
-          ? `Đã duyệt đơn của ${req.employeeName} (${formatDateVi(req.requestDate)}) và tự động cập nhật vào bảng lịch.`
-          : `Đã từ chối đơn của ${req.employeeName}.`
+        `Đã duyệt đơn của ${req.employeeName} (${formatRangeVi(req)}) và tự động cập nhật vào bảng lịch.`
       );
     } catch (err) {
       setError(err.message);
@@ -83,8 +118,51 @@ export default function LeaveRequestsModal({
     }
   };
 
+  const handleConfirmReject = async (req) => {
+    if (!rejectNote.trim()) {
+      setError('Vui lòng nhập lý do từ chối đơn.');
+      return;
+    }
+    setBusyId(req.id);
+    setError('');
+    try {
+      await reviewLeaveRequest(req.id, 'REJECTED', rejectNote.trim());
+      setRejectingId(null);
+      setRejectNote('');
+      await loadRequests();
+      onChanged?.();
+      onNotify?.('ok', `Đã từ chối đơn của ${req.employeeName}.`);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleRevokeApproved = async (req) => {
+    if (
+      !window.confirm(
+        `Thu hồi duyệt đơn của ${req.employeeName} (${formatRangeVi(req)})? Ô lịch nghỉ sẽ được hoàn tác và quỹ phép/NB sẽ tự động hoàn lại.`
+      )
+    ) {
+      return;
+    }
+    setBusyId(req.id);
+    setError('');
+    try {
+      await cancelLeaveRequest(req.id, 'Admin thu hồi duyệt & hoàn tác ô lịch');
+      await loadRequests();
+      onChanged?.();
+      onNotify?.('ok', `Đã thu hồi duyệt đơn của ${req.employeeName} và hoàn tác ô lịch.`);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const handleDelete = async (req) => {
-    if (!window.confirm(`Xóa đơn xin nghỉ của ${req.employeeName} (${formatDateVi(req.requestDate)})?`)) {
+    if (!window.confirm(`Xóa vĩnh viễn đơn xin nghỉ của ${req.employeeName} (${formatRangeVi(req)})?`)) {
       return;
     }
     setBusyId(req.id);
@@ -136,7 +214,7 @@ export default function LeaveRequestsModal({
 
         <div className="modal-body">
           <p className="modal-desc">
-            Gửi link <strong>{portalUrl}</strong> cho nhân viên để họ tự nhập ngày &amp; lý do xin nghỉ. Khi bạn bấm <strong>Duyệt</strong>, ngày nghỉ sẽ tự động điền vào lịch tuần và được giữ cố định khi chạy <strong>Tự động xếp lịch</strong>.
+            Gửi link <strong>{portalUrl}</strong> cho nhân viên để họ tự nhập ngày &amp; lý do xin nghỉ. Khi bạn bấm <strong>Duyệt</strong>, ngày nghỉ sẽ tự động điền vào lịch tuần, tự xếp lịch các ngày còn lại trong tuần và giữ cố định khi chạy <strong>Tự động xếp lịch</strong>.
           </p>
 
           {error && <div className="form-error">{error}</div>}
@@ -146,6 +224,7 @@ export default function LeaveRequestsModal({
               { id: 'PENDING', label: `Chờ duyệt (${pendingCount})` },
               { id: 'APPROVED', label: 'Đã duyệt' },
               { id: 'REJECTED', label: 'Từ chối' },
+              { id: 'CANCELLED', label: 'Đã hủy' },
               { id: 'ALL', label: `Tất cả (${requests.length})` }
             ].map((tab) => (
               <button
@@ -163,77 +242,144 @@ export default function LeaveRequestsModal({
             {filtered.length === 0 ? (
               <p className="empty-hint">Không có đơn xin nghỉ nào trong mục này.</p>
             ) : (
-              filtered.map((r) => (
-                <div key={r.id} className={`portal-req-item st-${r.status.toLowerCase()}`}>
-                  <div className="portal-req-top">
-                    <div className="portal-req-meta">
-                      <strong>{r.employeeName}</strong>
-                      <span>•</span>
-                      <span>
-                        {DAY_NAMES[r.dayIndex]} ({formatDateVi(r.requestDate)})
-                      </span>
-                      <span className={`req-type-tag t-${r.requestType.toLowerCase()}`}>
-                        {typeLabel(r.requestType)}
+              filtered.map((r) => {
+                const sum = summariesByEmp[r.employeeId];
+                const isRejecting = rejectingId === r.id;
+                return (
+                  <div key={r.id} className={`portal-req-item st-${r.status.toLowerCase()}`}>
+                    <div className="portal-req-top">
+                      <div className="portal-req-meta">
+                        <strong>{r.employeeName}</strong>
+                        <span className={`req-type-pill type-${r.requestType.toLowerCase()}`}>
+                          {typeLabel(r.requestType)}
+                        </span>
+                        <span className="req-date-text">{formatRangeVi(r)}</span>
+                        {sum && (
+                          <span className="req-balance-chip">
+                            Phép: {sum.annualLeaveRemaining}/{sum.annualLeaveQuota} • NB: {sum.nbBalance}
+                          </span>
+                        )}
+                      </div>
+                      <span className={`req-status-badge st-${r.status.toLowerCase()}`}>
+                        {r.status === 'APPROVED' && (
+                          <>
+                            <CheckCircle2 size={12} /> Đã duyệt
+                          </>
+                        )}
+                        {r.status === 'PENDING' && (
+                          <>
+                            <Clock size={12} /> Chờ duyệt
+                          </>
+                        )}
+                        {r.status === 'REJECTED' && (
+                          <>
+                            <XCircle size={12} /> Từ chối
+                          </>
+                        )}
+                        {r.status === 'CANCELLED' && (
+                          <>
+                            <Ban size={12} /> Đã hủy
+                          </>
+                        )}
                       </span>
                     </div>
-                    <span className={`req-status-pill st-${r.status.toLowerCase()}`}>
-                      {r.status === 'APPROVED' ? (
-                        <>
-                          <CheckCircle2 size={12} /> Đã duyệt
-                        </>
-                      ) : r.status === 'REJECTED' ? (
-                        <>
-                          <XCircle size={12} /> Từ chối
-                        </>
-                      ) : (
-                        <>
-                          <Clock size={12} /> Chờ duyệt
-                        </>
-                      )}
-                    </span>
-                  </div>
-                  <div className="portal-req-reason">Lý do: {r.reason}</div>
-                  <div className="req-admin-actions">
-                    {r.status !== 'APPROVED' && (
+
+                    <p className="portal-req-reason">Lý do: {r.reason}</p>
+                    {r.adminNote && (
+                      <p className="portal-req-admin-note">
+                        Ghi chú quản trị: <strong>{r.adminNote}</strong>
+                      </p>
+                    )}
+
+                    {isRejecting && (
+                      <div className="portal-reject-box">
+                        <input
+                          type="text"
+                          placeholder="Nhập lý do từ chối bắt buộc (VD: Trùng ngày Sát hạch, trùng cặp nghỉ)..."
+                          value={rejectNote}
+                          onChange={(e) => setRejectNote(e.target.value)}
+                          autoFocus
+                        />
+                        <button
+                          type="button"
+                          className="btn btn-danger-solid btn-xs"
+                          disabled={busyId === r.id}
+                          onClick={() => handleConfirmReject(r)}
+                        >
+                          Xác nhận từ chối
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-outline btn-xs"
+                          onClick={() => {
+                            setRejectingId(null);
+                            setRejectNote('');
+                          }}
+                        >
+                          Hủy
+                        </button>
+                      </div>
+                    )}
+
+                    <div className="portal-req-footer">
+                      <div className="portal-req-actions">
+                        {r.status === 'PENDING' && !isRejecting && (
+                          <>
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-xs"
+                              disabled={busyId === r.id}
+                              onClick={() => handleApprove(r)}
+                            >
+                              <Check size={13} /> Duyệt &amp; đưa vào lịch
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-outline btn-xs"
+                              disabled={busyId === r.id}
+                              onClick={() => {
+                                setRejectingId(r.id);
+                                setRejectNote('');
+                              }}
+                            >
+                              <X size={13} /> Từ chối
+                            </button>
+                          </>
+                        )}
+                        {r.status === 'APPROVED' && (
+                          <button
+                            type="button"
+                            className="btn btn-outline btn-xs"
+                            disabled={busyId === r.id}
+                            onClick={() => handleRevokeApproved(r)}
+                            title="Thu hồi duyệt, xóa ô nghỉ trên lịch & hoàn lại quỹ phép/NB"
+                          >
+                            <RotateCcw size={13} /> Thu hồi duyệt
+                          </button>
+                        )}
+                      </div>
+
                       <button
                         type="button"
-                        className="btn btn-primary btn-sm"
+                        className="btn-icon-danger"
                         disabled={busyId === r.id}
-                        onClick={() => handleReview(r, 'APPROVED')}
+                        onClick={() => handleDelete(r)}
+                        title="Xóa đơn này"
                       >
-                        <Check size={13} /> Duyệt &amp; đưa vào lịch
+                        <Trash2 size={14} />
                       </button>
-                    )}
-                    {r.status !== 'REJECTED' && (
-                      <button
-                        type="button"
-                        className="btn btn-outline btn-sm"
-                        disabled={busyId === r.id}
-                        onClick={() => handleReview(r, 'REJECTED')}
-                      >
-                        <X size={13} /> Từ chối
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="btn-icon-danger"
-                      disabled={busyId === r.id}
-                      onClick={() => handleDelete(r)}
-                      title="Xóa đơn"
-                    >
-                      <Trash2 size={14} />
-                    </button>
+                    </div>
                   </div>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
+        </div>
 
-          <div className="modal-footer">
-            <button type="button" className="btn btn-outline" onClick={onClose}>
-              Đóng
-            </button>
-          </div>
+        <div className="modal-footer">
+          <button type="button" className="btn btn-outline" onClick={onClose}>
+            Đóng
+          </button>
         </div>
       </div>
     </div>

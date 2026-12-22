@@ -1,10 +1,23 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { CalendarDays, Send, CheckCircle2, Clock, XCircle, Search, X } from 'lucide-react';
+import {
+  CalendarDays,
+  Send,
+  CheckCircle2,
+  Clock,
+  XCircle,
+  Search,
+  X,
+  AlertTriangle,
+  Ban
+} from 'lucide-react';
 import {
   fetchEmployees,
   fetchGroups,
   fetchLeaveRequests,
-  createLeaveRequest
+  fetchEmployeeLeaveSummary,
+  checkLeaveRequest,
+  createLeaveRequest,
+  cancelLeaveRequest
 } from '../api/client.js';
 import { DEPARTMENT_GROUPS } from '../constants/groups.js';
 
@@ -14,12 +27,12 @@ const TYPE_OPTIONS = [
   {
     value: 'OFF',
     label: 'Nghỉ ngày trong tuần',
-    desc: 'Chọn ngày nghỉ thường trong tuần để hệ thống tự động sắp lịch phù hợp'
+    desc: 'Chọn 1 ngày nghỉ thường trong tuần để hệ thống tự động sắp lịch phù hợp'
   },
   {
     value: 'LEAVE',
     label: 'Nghỉ phép năm (P)',
-    desc: 'Tính vào quỹ 13 ngày nghỉ phép có lương trong năm'
+    desc: 'Tính vào quỹ 13 ngày nghỉ phép có lương trong năm (hỗ trợ nhiều ngày liên tiếp)'
   },
   {
     value: 'NB',
@@ -49,6 +62,15 @@ function formatDateWithDowVi(iso) {
   return `${dd}/${mm}/${y} (${dowLabels[dow]})`;
 }
 
+function formatRangeVi(r) {
+  const s = r.startDate || r.requestDate;
+  const e = r.endDate || r.requestDate;
+  if (!e || s === e) {
+    return `${DAY_NAMES[r.dayIndex]} • ${formatDateVi(s)}`;
+  }
+  return `${formatDateVi(s)} → ${formatDateVi(e)} (${r.totalDays || 1} ngày)`;
+}
+
 function normalizeVi(str) {
   return String(str || '')
     .normalize('NFD')
@@ -67,10 +89,16 @@ export default function LeaveRequestPage() {
   const [empSearch, setEmpSearch] = useState('');
   const [empDropdownOpen, setEmpDropdownOpen] = useState(false);
   const empBoxRef = useRef(null);
-  const [requestDate, setRequestDate] = useState(getTomorrowIso);
+
+  const [startDate, setStartDate] = useState(getTomorrowIso);
+  const [endDate, setEndDate] = useState(getTomorrowIso);
   const [requestType, setRequestType] = useState('OFF');
   const [reason, setReason] = useState('');
+
+  const [summary, setSummary] = useState(null);
+  const [preCheck, setPreCheck] = useState(null);
   const [submitting, setSubmitting] = useState(false);
+  const [cancellingId, setCancellingId] = useState(null);
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
 
@@ -103,10 +131,55 @@ export default function LeaveRequestPage() {
     return () => document.removeEventListener('mousedown', onDocClick);
   }, []);
 
+  // Load real-time leave & NB balance when employee changes
+  useEffect(() => {
+    if (!employeeId) {
+      setSummary(null);
+      setPreCheck(null);
+      return;
+    }
+    let cancelled = false;
+    const yr = Number((startDate || '').slice(0, 4)) || new Date().getFullYear();
+    fetchEmployeeLeaveSummary(employeeId, yr)
+      .then((res) => {
+        if (!cancelled) setSummary(res.summary || null);
+      })
+      .catch(() => {
+        if (!cancelled) setSummary(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [employeeId, startDate, requests.length]);
+
+  // Run live pre-submission validation when employee / dates / type change
+  useEffect(() => {
+    if (!employeeId || !startDate) {
+      setPreCheck(null);
+      return;
+    }
+    let cancelled = false;
+    const effectiveEnd = requestType === 'OFF' ? startDate : endDate < startDate ? startDate : endDate;
+    checkLeaveRequest({
+      employeeId: Number(employeeId),
+      startDate,
+      endDate: effectiveEnd,
+      requestType
+    })
+      .then((res) => {
+        if (!cancelled) setPreCheck(res);
+      })
+      .catch(() => {
+        if (!cancelled) setPreCheck(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [employeeId, startDate, endDate, requestType, requests.length]);
+
   const groupedEmployees = useMemo(() => {
     const q = normalizeVi(empSearch);
     const selectedEmp = employees.find((e) => String(e.id) === String(employeeId));
-    // If input text matches the already-selected employee, show all options when reopening
     const effectiveQ = selectedEmp && normalizeVi(selectedEmp.fullName) === q ? '' : q;
     return groups
       .map((g) => ({
@@ -123,6 +196,20 @@ export default function LeaveRequestPage() {
       .filter((sec) => sec.members.length > 0);
   }, [groups, employees, empSearch, employeeId]);
 
+  const handleStartDateChange = (nextStart) => {
+    setStartDate(nextStart);
+    if (requestType === 'OFF' || !endDate || endDate < nextStart) {
+      setEndDate(nextStart);
+    }
+  };
+
+  const handleTypeChange = (nextType) => {
+    setRequestType(nextType);
+    if (nextType === 'OFF') {
+      setEndDate(startDate);
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
@@ -135,23 +222,43 @@ export default function LeaveRequestPage() {
       setError('Vui lòng nhập lý do xin nghỉ.');
       return;
     }
+    if (preCheck && !preCheck.ok && preCheck.errors?.length > 0) {
+      setError(preCheck.errors[0]);
+      return;
+    }
     setSubmitting(true);
     try {
+      const effectiveEnd = requestType === 'OFF' ? startDate : endDate < startDate ? startDate : endDate;
       const res = await createLeaveRequest({
         employeeId: Number(employeeId),
-        requestDate,
+        startDate,
+        endDate: effectiveEnd,
         requestType,
         reason: reason.trim()
       });
       setReason('');
       setSuccessMsg(
-        `Đã gửi đơn xin nghỉ ngày ${formatDateVi(res.request.requestDate)} cho ${res.request.employeeName}. Đang chờ quản trị duyệt!`
+        `Đã gửi đơn xin nghỉ (${formatRangeVi(res.request)}) cho ${res.request.employeeName}. Đang chờ quản trị duyệt!`
       );
       await loadData();
     } catch (err) {
       setError(err.message);
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleCancelPending = async (req) => {
+    if (!window.confirm(`Hủy đơn xin nghỉ (${formatRangeVi(req)})?`)) return;
+    setCancellingId(req.id);
+    setError('');
+    try {
+      await cancelLeaveRequest(req.id, 'Nhân viên tự hủy đơn chờ duyệt');
+      await loadData();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setCancellingId(null);
     }
   };
 
@@ -222,7 +329,9 @@ export default function LeaveRequestPage() {
               {empDropdownOpen && (
                 <div className="portal-combo-menu">
                   {groupedEmployees.length === 0 ? (
-                    <div className="portal-combo-empty">Không tìm thấy nhân viên nào khớp "{empSearch}"</div>
+                    <div className="portal-combo-empty">
+                      Không tìm thấy nhân viên nào khớp "{empSearch}"
+                    </div>
                   ) : (
                     groupedEmployees.map((sec) => (
                       <div key={sec.group.code} className="portal-combo-group">
@@ -251,29 +360,26 @@ export default function LeaveRequestPage() {
             </div>
           </div>
 
-          <div className="field">
-            <span>Ngày muốn nghỉ *</span>
-            <div className="portal-date-wrap">
-              <div className="portal-date-display">
-                <span>{formatDateWithDowVi(requestDate)}</span>
-                <CalendarDays size={16} />
+          {summary && (
+            <div className="portal-balance-bar">
+              <div className="portal-balance-item">
+                <span>Phép năm {summary.year}</span>
+                <strong className={summary.annualLeaveRemaining <= 0 ? 'text-red' : 'text-blue'}>
+                  Còn {summary.annualLeaveRemaining}/{summary.annualLeaveQuota} ngày
+                </strong>
               </div>
-              <input
-                type="date"
-                required
-                className="portal-date-native"
-                value={requestDate}
-                onChange={(e) => setRequestDate(e.target.value)}
-                onClick={(e) => {
-                  try {
-                    e.currentTarget.showPicker?.();
-                  } catch {
-                    // ignore if browser blocks showPicker
-                  }
-                }}
-              />
+              <div className="portal-balance-item">
+                <span>Quỹ Nghỉ bù (NB)</span>
+                <strong className={summary.nbBalance > 0 ? 'text-green' : ''}>
+                  {summary.nbBalance} ngày
+                </strong>
+              </div>
+              <div className="portal-balance-item">
+                <span>Đơn chờ duyệt</span>
+                <strong>{summary.pendingCount} đơn</strong>
+              </div>
             </div>
-          </div>
+          )}
 
           <div className="field">
             <span>Hình thức xin nghỉ *</span>
@@ -288,7 +394,7 @@ export default function LeaveRequestPage() {
                     name="requestType"
                     value={opt.value}
                     checked={requestType === opt.value}
-                    onChange={() => setRequestType(opt.value)}
+                    onChange={() => handleTypeChange(opt.value)}
                   />
                   <div>
                     <strong>{opt.label}</strong>
@@ -299,28 +405,103 @@ export default function LeaveRequestPage() {
             </div>
           </div>
 
+          <div className={requestType === 'OFF' ? '' : 'form-grid-2'}>
+            <div className="field">
+              <span>{requestType === 'OFF' ? 'Ngày muốn nghỉ *' : 'Từ ngày *'}</span>
+              <div className="portal-date-wrap">
+                <div className="portal-date-display">
+                  <span>{formatDateWithDowVi(startDate)}</span>
+                  <CalendarDays size={16} />
+                </div>
+                <input
+                  type="date"
+                  required
+                  className="portal-date-native"
+                  value={startDate}
+                  onChange={(e) => handleStartDateChange(e.target.value)}
+                  onClick={(e) => {
+                    try {
+                      e.currentTarget.showPicker?.();
+                    } catch {
+                      // ignore
+                    }
+                  }}
+                />
+              </div>
+            </div>
+
+            {requestType !== 'OFF' && (
+              <div className="field">
+                <span>Đến ngày *</span>
+                <div className="portal-date-wrap">
+                  <div className="portal-date-display">
+                    <span>{formatDateWithDowVi(endDate)}</span>
+                    <CalendarDays size={16} />
+                  </div>
+                  <input
+                    type="date"
+                    required
+                    min={startDate}
+                    className="portal-date-native"
+                    value={endDate}
+                    onChange={(e) => setEndDate(e.target.value)}
+                    onClick={(e) => {
+                      try {
+                        e.currentTarget.showPicker?.();
+                      } catch {
+                        // ignore
+                      }
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
+          {preCheck && (preCheck.errors?.length > 0 || preCheck.warnings?.length > 0) && (
+            <div className="portal-precheck-stack">
+              {preCheck.errors?.map((msg, idx) => (
+                <div key={`err-${idx}`} className="form-error">
+                  {msg}
+                </div>
+              ))}
+              {preCheck.warnings?.map((msg, idx) => (
+                <div key={`warn-${idx}`} className="portal-warning-box">
+                  <AlertTriangle size={15} />
+                  <span>{msg}</span>
+                </div>
+              ))}
+            </div>
+          )}
+
           <label className="field">
             <span>Lý do xin nghỉ *</span>
             <textarea
-              rows={3}
               required
+              rows={3}
               maxLength={300}
+              placeholder="VD: Có việc gia đình, đi khám bệnh, xin nghỉ ngày Thứ 4 trong tuần..."
               value={reason}
               onChange={(e) => setReason(e.target.value)}
-              placeholder="VD: Có việc gia đình, đi khám bệnh, xin nghỉ ngày Thứ 4 trong tuần..."
             />
           </label>
 
-          <button type="submit" className="btn btn-primary portal-submit-btn" disabled={submitting}>
-            <Send size={15} />
-            {submitting ? 'Đang gửi đơn...' : 'Gửi đơn xin nghỉ'}
+          <button
+            type="submit"
+            className="btn btn-primary portal-submit-btn"
+            disabled={submitting || (preCheck && !preCheck.ok)}
+          >
+            <Send size={16} />
+            {submitting
+              ? 'Đang gửi đơn...'
+              : preCheck && preCheck.totalDays > 1
+                ? `Gửi đơn xin nghỉ (${preCheck.totalDays} ngày)`
+                : 'Gửi đơn xin nghỉ'}
           </button>
         </form>
 
         <div className="portal-history">
-          <h3>
-            {employeeId ? 'Lịch sử đơn xin nghỉ của bạn' : 'Các đơn xin nghỉ gần đây'} ({myRequests.length})
-          </h3>
+          <h3>{employeeId ? 'Đơn xin nghỉ của bạn' : 'Các đơn xin nghỉ gần đây'}</h3>
           {myRequests.length === 0 ? (
             <p className="empty-hint">Chưa có đơn xin nghỉ nào.</p>
           ) : (
@@ -328,33 +509,55 @@ export default function LeaveRequestPage() {
               {myRequests.map((r) => (
                 <div key={r.id} className={`portal-req-item st-${r.status.toLowerCase()}`}>
                   <div className="portal-req-top">
-                    <strong>{r.employeeName}</strong>
-                    <span className={`req-status-pill st-${r.status.toLowerCase()}`}>
-                      {r.status === 'APPROVED' ? (
-                        <>
-                          <CheckCircle2 size={12} /> Đã duyệt
-                        </>
-                      ) : r.status === 'REJECTED' ? (
-                        <>
-                          <XCircle size={12} /> Từ chối
-                        </>
-                      ) : (
-                        <>
-                          <Clock size={12} /> Chờ duyệt
-                        </>
+                    <div className="portal-req-meta">
+                      <strong>{r.employeeName}</strong>
+                      <span className={`req-type-pill type-${r.requestType.toLowerCase()}`}>
+                        {typeLabel(r.requestType)}
+                      </span>
+                      <span className="req-date-text">{formatRangeVi(r)}</span>
+                    </div>
+                    <div className="portal-req-actions">
+                      <span className={`req-status-badge st-${r.status.toLowerCase()}`}>
+                        {r.status === 'APPROVED' && (
+                          <>
+                            <CheckCircle2 size={12} /> Đã duyệt
+                          </>
+                        )}
+                        {r.status === 'PENDING' && (
+                          <>
+                            <Clock size={12} /> Chờ duyệt
+                          </>
+                        )}
+                        {r.status === 'REJECTED' && (
+                          <>
+                            <XCircle size={12} /> Từ chối
+                          </>
+                        )}
+                        {r.status === 'CANCELLED' && (
+                          <>
+                            <Ban size={12} /> Đã hủy
+                          </>
+                        )}
+                      </span>
+                      {r.status === 'PENDING' && (
+                        <button
+                          type="button"
+                          className="btn btn-outline btn-xs"
+                          disabled={cancellingId === r.id}
+                          onClick={() => handleCancelPending(r)}
+                          title="Hủy đơn đang chờ duyệt"
+                        >
+                          Hủy đơn
+                        </button>
                       )}
-                    </span>
+                    </div>
                   </div>
-                  <div className="portal-req-meta">
-                    <span>
-                      {DAY_NAMES[r.dayIndex]} ({formatDateVi(r.requestDate)})
-                    </span>
-                    <span>•</span>
-                    <span className={`req-type-tag t-${r.requestType.toLowerCase()}`}>
-                      {typeLabel(r.requestType)}
-                    </span>
-                  </div>
-                  <div className="portal-req-reason">Lý do: {r.reason}</div>
+                  <p className="portal-req-reason">Lý do: {r.reason}</p>
+                  {r.adminNote && (
+                    <p className="portal-req-admin-note">
+                      Phản hồi quản trị: <strong>{r.adminNote}</strong>
+                    </p>
+                  )}
                 </div>
               ))}
             </div>

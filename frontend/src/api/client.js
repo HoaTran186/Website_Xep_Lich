@@ -201,12 +201,28 @@ export function deleteMonthlyEvent(date) {
   });
 }
 
+export function fetchEmployeeLeaveSummary(employeeId, year = null) {
+  const qs = year ? `?year=${encodeURIComponent(year)}` : '';
+  return request(`/employees/${encodeURIComponent(employeeId)}/leave-summary${qs}`);
+}
+
+export function checkLeaveRequest(payload) {
+  return request('/leave-requests/check', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
 export function fetchLeaveRequests({ weekStart = null, status = null } = {}) {
   const params = new URLSearchParams();
   if (weekStart) params.set('weekStart', weekStart);
   if (status) params.set('status', status);
   const qs = params.toString() ? `?${params.toString()}` : '';
   return request(`/leave-requests${qs}`);
+}
+
+export function fetchLeaveRequestLogs(id) {
+  return request(`/leave-requests/${encodeURIComponent(id)}/logs`);
 }
 
 export function createLeaveRequest(payload) {
@@ -216,10 +232,17 @@ export function createLeaveRequest(payload) {
   });
 }
 
-export function reviewLeaveRequest(id, status) {
+export function reviewLeaveRequest(id, status, adminNote = '') {
   return request(`/leave-requests/${encodeURIComponent(id)}`, {
     method: 'PATCH',
-    body: JSON.stringify({ status })
+    body: JSON.stringify({ status, adminNote })
+  });
+}
+
+export function cancelLeaveRequest(id, note = '') {
+  return request(`/leave-requests/${encodeURIComponent(id)}/cancel`, {
+    method: 'PATCH',
+    body: JSON.stringify({ note })
   });
 }
 

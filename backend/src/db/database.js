@@ -107,11 +107,16 @@ export function createDatabase(dbPath = ':memory:') {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       employee_id INTEGER NOT NULL,
       request_date TEXT NOT NULL,
+      start_date TEXT NOT NULL DEFAULT '',
+      end_date TEXT NOT NULL DEFAULT '',
+      total_days INTEGER NOT NULL DEFAULT 1,
       week_start TEXT NOT NULL,
       day_index INTEGER NOT NULL CHECK (day_index BETWEEN 0 AND 6),
       request_type TEXT NOT NULL CHECK (request_type IN ('LEAVE', 'OFF', 'NB')),
       reason TEXT NOT NULL DEFAULT '',
-      status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED')),
+      status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED', 'CANCELLED')),
+      admin_note TEXT NOT NULL DEFAULT '',
+      reviewed_by TEXT DEFAULT NULL,
       created_at TEXT NOT NULL,
       reviewed_at TEXT DEFAULT NULL,
       FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE CASCADE
@@ -120,11 +125,61 @@ export function createDatabase(dbPath = ':memory:') {
     CREATE INDEX IF NOT EXISTS idx_leave_requests_week
       ON leave_requests (week_start, status);
 
+    CREATE TABLE IF NOT EXISTS leave_request_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      request_id INTEGER NOT NULL,
+      action TEXT NOT NULL,
+      actor TEXT NOT NULL DEFAULT 'ADMIN',
+      note TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (request_id) REFERENCES leave_requests(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_leave_request_logs_req
+      ON leave_request_logs (request_id, id DESC);
+
     CREATE INDEX IF NOT EXISTS idx_assignments_week_type
       ON shift_assignments (week_start, shift_type);
     CREATE INDEX IF NOT EXISTS idx_assignments_emp_week
       ON shift_assignments (employee_id, week_start);
   `);
+
+  // Safe idempotent migration for existing leave_requests without CANCELLED status or multi-day columns
+  const lrMeta = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'leave_requests'")
+    .get();
+  if (lrMeta?.sql && !lrMeta.sql.includes("'CANCELLED'")) {
+    db.exec(`
+      PRAGMA foreign_keys = OFF;
+      CREATE TABLE leave_requests_v2 (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        employee_id INTEGER NOT NULL,
+        request_date TEXT NOT NULL,
+        start_date TEXT NOT NULL DEFAULT '',
+        end_date TEXT NOT NULL DEFAULT '',
+        total_days INTEGER NOT NULL DEFAULT 1,
+        week_start TEXT NOT NULL,
+        day_index INTEGER NOT NULL CHECK (day_index BETWEEN 0 AND 6),
+        request_type TEXT NOT NULL CHECK (request_type IN ('LEAVE', 'OFF', 'NB')),
+        reason TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED', 'CANCELLED')),
+        admin_note TEXT NOT NULL DEFAULT '',
+        reviewed_by TEXT DEFAULT NULL,
+        created_at TEXT NOT NULL,
+        reviewed_at TEXT DEFAULT NULL,
+        FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE CASCADE
+      );
+      INSERT INTO leave_requests_v2
+        (id, employee_id, request_date, start_date, end_date, total_days, week_start, day_index, request_type, reason, status, admin_note, reviewed_by, created_at, reviewed_at)
+      SELECT
+        id, employee_id, request_date, request_date, request_date, 1, week_start, day_index, request_type, reason, status, '', NULL, created_at, reviewed_at
+      FROM leave_requests;
+      DROP TABLE leave_requests;
+      ALTER TABLE leave_requests_v2 RENAME TO leave_requests;
+      CREATE INDEX IF NOT EXISTS idx_leave_requests_week ON leave_requests (week_start, status);
+      PRAGMA foreign_keys = ON;
+    `);
+  }
 
   // Safe idempotent migrations for existing SQLite databases
   const empCols = new Set(

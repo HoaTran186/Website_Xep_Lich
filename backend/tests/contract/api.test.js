@@ -889,3 +889,111 @@ test('Contract FR-027: Admin auth blocks anonymous access to schedule/admin APIs
     db.close();
   }
 });
+
+test('Contract FR-028: Multi-day cross-week leave, pre-check (NB block + exam/pair warnings), required reject reason, and APPROVED->CANCELLED refund', async () => {
+  await withTestServer(async (baseUrl) => {
+    const weekRes = await (await fetch(`${baseUrl}/api/weeks/2027-07-05`)).json();
+    const my = weekRes.employees.find((e) => e.fullName === 'Mỹ');
+    const chau = weekRes.employees.find((e) => e.fullName === 'Châu');
+    assert.ok(my && chau);
+
+    // 1. Live summary for Mỹ
+    const sumRes = await (await fetch(`${baseUrl}/api/employees/${my.id}/leave-summary?year=2027`)).json();
+    assert.equal(sumRes.summary.annualLeaveQuota, 13);
+    assert.equal(sumRes.summary.nbBalance, 0);
+
+    // 2. Pre-check NB when nbBalance = 0 -> blocked!
+    const nbCheck = await (
+      await fetch(`${baseUrl}/api/leave-requests/check`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          employeeId: my.id,
+          startDate: '2027-07-07',
+          endDate: '2027-07-07',
+          requestType: 'NB'
+        })
+      })
+    ).json();
+    assert.equal(nbCheck.ok, false);
+    assert.ok(nbCheck.errors.some((e) => e.includes('Không đủ quỹ Nghỉ bù')));
+
+    // 3. Multi-day cross-week LEAVE (Fri 2027-07-09 -> Mon 2027-07-12 = 4 days)
+    const createRes = await fetch(`${baseUrl}/api/leave-requests`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        employeeId: my.id,
+        startDate: '2027-07-09',
+        endDate: '2027-07-12',
+        requestType: 'LEAVE',
+        reason: 'Nghỉ phép gia đình 4 ngày'
+      })
+    });
+    assert.equal(createRes.status, 201);
+    const { request: multiReq } = await createRes.json();
+    assert.equal(multiReq.totalDays, 4);
+
+    // 4. Pair conflict pre-check for Châu on 2027-07-09 -> emits pair warning!
+    const pairCheck = await (
+      await fetch(`${baseUrl}/api/leave-requests/check`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          employeeId: chau.id,
+          startDate: '2027-07-09',
+          endDate: '2027-07-09',
+          requestType: 'OFF'
+        })
+      })
+    ).json();
+    assert.equal(pairCheck.pairConflicts.length, 1);
+
+    // 5. Reject without reason -> 400 ValidationError
+    const badReject = await fetch(`${baseUrl}/api/leave-requests/${multiReq.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'REJECTED', adminNote: '' })
+    });
+    assert.equal(badReject.status, 400);
+
+    // 6. Approve multi-day request -> applies across both weeks (2027-07-05 & 2027-07-12) and deducts 4 leave days
+    const approveRes = await fetch(`${baseUrl}/api/leave-requests/${multiReq.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'APPROVED' })
+    });
+    assert.equal(approveRes.status, 200);
+
+    const w1 = await (await fetch(`${baseUrl}/api/weeks/2027-07-05`)).json();
+    const w2 = await (await fetch(`${baseUrl}/api/weeks/2027-07-12`)).json();
+    assert.equal(w1.dayGrid[my.id]['4'].status, 'LEAVE');
+    assert.equal(w1.dayGrid[my.id]['5'].status, 'LEAVE');
+    assert.equal(w1.dayGrid[my.id]['6'].status, 'LEAVE');
+    assert.equal(w2.dayGrid[my.id]['0'].status, 'LEAVE');
+
+    const sumAfterApprove = await (
+      await fetch(`${baseUrl}/api/employees/${my.id}/leave-summary?year=2027`)
+    ).json();
+    assert.equal(sumAfterApprove.summary.annualLeaveUsed, 4);
+
+    // 7. Revoke APPROVED request -> reverts all 4 LEAVE cells & refunds annualLeaveUsed back to 0!
+    const revokeRes = await fetch(`${baseUrl}/api/leave-requests/${multiReq.id}/cancel`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ note: 'Nhân viên báo đi làm lại' })
+    });
+    assert.equal(revokeRes.status, 200);
+    const { request: cancelledReq } = await revokeRes.json();
+    assert.equal(cancelledReq.status, 'CANCELLED');
+
+    const sumAfterRevoke = await (
+      await fetch(`${baseUrl}/api/employees/${my.id}/leave-summary?year=2027`)
+    ).json();
+    assert.equal(sumAfterRevoke.summary.annualLeaveUsed, 0);
+
+    // 8. Logs recorded CREATED -> APPROVED -> CANCELLED
+    const logsRes = await (await fetch(`${baseUrl}/api/leave-requests/${multiReq.id}/logs`)).json();
+    assert.equal(logsRes.logs.length, 3);
+  });
+});
