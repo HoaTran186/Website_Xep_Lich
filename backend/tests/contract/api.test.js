@@ -744,12 +744,22 @@ test('Contract FR-025: Pre-scheduled monthly_events (SH ST / SH CĐ / KTM) autom
     assert.equal(weekRes.dayGrid[diepThuy.id]['3'].status, 'WORK');
     assert.equal(weekRes.dayGrid[diepThuy.id]['4'].status, 'WORK');
 
-    // 3. Delete 2027-04-07 event -> monthly list shrinks to 1
+    // 3. Delete 2027-04-07 event -> monthly list shrinks to 1 AND auto-filled WORK cells on day 2 are cleared back!
     const delRes = await (
       await fetch(`${baseUrl}/api/monthly-events/2027-04-07`, { method: 'DELETE' })
     ).json();
     assert.equal(delRes.deleted, true);
     assert.equal(delRes.events.length, 1);
+
+    const weekAfterDel = await (await fetch(`${baseUrl}/api/weeks/2027-04-05`)).json();
+    assert.equal(weekAfterDel.meta.dayLabels['2'], undefined);
+    // Only Vân (fixedOffDay Sun -> Mon-Sat WORK) remains on day 2; all other 28 auto-filled WORK cells cleared!
+    assert.equal(weekAfterDel.evaluation.dailyDayActiveCounts[2], 1);
+    // Diệp/Thúy day 1 & day 2 cleared, while day 3 & day 4 remain WORK for SH ST on day 4
+    assert.equal(weekAfterDel.dayGrid[diepThuy.id]['1'], undefined);
+    assert.equal(weekAfterDel.dayGrid[diepThuy.id]['2'], undefined);
+    assert.equal(weekAfterDel.dayGrid[diepThuy.id]['3'].status, 'WORK');
+    assert.equal(weekAfterDel.dayGrid[diepThuy.id]['4'].status, 'WORK');
   });
 });
 

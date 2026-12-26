@@ -1030,6 +1030,40 @@ export class ScheduleRepository {
     return updates.length;
   }
 
+  _clearWorkForExamDay(weekStart, dayIndex, prevExamType, remainingLabels = {}) {
+    if (!prevExamType) return 0;
+    const activeEmployees = this.listEmployees({ includeInactive: false }).filter(
+      (e) => e.canWorkDay
+    );
+    const { dayGrid } = this._loadGridsForWeek(weekStart);
+    const prevSingleMap = { [String(dayIndex)]: prevExamType };
+    const remainingExamTypes = getExamDayTypesFromLabels(remainingLabels);
+    const daysToCheck = dayIndex > 0 ? [dayIndex - 1, dayIndex] : [dayIndex];
+
+    const delStmt = this.db.prepare(
+      `DELETE FROM shift_assignments
+       WHERE week_start = ? AND employee_id = ? AND day_index = ? AND shift_type = 'DAY' AND status = 'WORK'`
+    );
+    let cleared = 0;
+
+    for (const d of daysToCheck) {
+      for (const emp of activeEmployees) {
+        // Keep Vân's default Mon-Sat WORK untouched
+        if (emp.fixedOffDay !== null && emp.fixedOffDay !== undefined) continue;
+        const wasReq = getEmployeeEventRequirementOnDay(emp, d, prevSingleMap);
+        if (!wasReq) continue;
+        // If still required by another event in the same week, keep it
+        if (getEmployeeEventRequirementOnDay(emp, d, remainingExamTypes)) continue;
+        const cur = dayGrid[emp.id]?.[d];
+        if (cur && cur.status === 'WORK') {
+          delStmt.run(weekStart, emp.id, d);
+          cleared += 1;
+        }
+      }
+    }
+    return cleared;
+  }
+
   setExamDay(rawWeekStart, { dayIndex, enabled = true, examType = null, label = null } = {}) {
     const validDay = validateDayIndex(Number(dayIndex));
     const weekStart = this.ensureWeek(rawWeekStart);
@@ -1037,6 +1071,7 @@ export class ScheduleRepository {
       .prepare('SELECT day_labels_json FROM weeks WHERE week_start = ?')
       .get(weekStart);
     const nextLabels = parseDayLabels(current.day_labels_json);
+    const prevExamType = getDayExamType(nextLabels[String(validDay)]);
 
     let autoFilledCount = 0;
     let resolvedType = null;
@@ -1053,6 +1088,13 @@ export class ScheduleRepository {
       nextLabels[String(validDay)] =
         getDayExamType(cleanLabel) === resolvedType ? cleanLabel : defaultLabel;
 
+      if (prevExamType && prevExamType !== resolvedType) {
+        this._clearWorkForExamDay(weekStart, validDay, prevExamType, {
+          ...nextLabels,
+          [String(validDay)]: ''
+        });
+      }
+
       this.db
         .prepare('UPDATE weeks SET day_labels_json = ?, updated_at = ? WHERE week_start = ?')
         .run(JSON.stringify(nextLabels), new Date().toISOString(), weekStart);
@@ -1064,6 +1106,17 @@ export class ScheduleRepository {
       this.db
         .prepare('UPDATE weeks SET day_labels_json = ?, updated_at = ? WHERE week_start = ?')
         .run(JSON.stringify(nextLabels), new Date().toISOString(), weekStart);
+
+      // Clear auto-filled WORK cells from the removed exam day back to initial blank state
+      if (prevExamType) {
+        this._clearWorkForExamDay(weekStart, validDay, prevExamType, nextLabels);
+      }
+
+      // Also remove matching monthly_events entry so re-opening the week won't re-apply it
+      const targetIso = getWeekDates(weekStart)[validDay];
+      if (targetIso) {
+        this.db.prepare('DELETE FROM monthly_events WHERE event_date = ?').run(targetIso);
+      }
     }
 
     return {
