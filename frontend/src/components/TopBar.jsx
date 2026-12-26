@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   CalendarDays,
   ChevronLeft,
@@ -14,7 +14,10 @@ import {
   Download,
   Upload,
   FileText,
-  LogOut
+  LogOut,
+  MoreHorizontal,
+  Moon,
+  Sun
 } from 'lucide-react';
 
 function formatVnDate(isoDate) {
@@ -33,6 +36,8 @@ export default function TopBar({
   undoCount = 0,
   lastUndoLabel = null,
   loading,
+  theme = 'light',
+  onToggleTheme,
   onPrevWeek,
   onNextWeek,
   onPickDate,
@@ -50,10 +55,28 @@ export default function TopBar({
   onLogout
 }) {
   const fileInputRef = useRef(null);
+  const moreMenuRef = useRef(null);
+  const [moreOpen, setMoreOpen] = useState(false);
+
+  useEffect(() => {
+    const onDocClick = (e) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target)) {
+        setMoreOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, []);
+
   const rangeLabel =
     dates && dates.length === 7
       ? `${formatVnDate(dates[0])} – ${formatVnDate(dates[6])}`
       : weekStart;
+
+  const runMoreAction = (fn) => {
+    setMoreOpen(false);
+    fn?.();
+  };
 
   return (
     <header className="topbar no-print">
@@ -120,31 +143,10 @@ export default function TopBar({
           className="btn btn-primary"
           onClick={onOpenAutoModal}
           disabled={loading}
+          title="Tự động đề xuất lịch cả tuần"
         >
-          <Sparkles size={16} />
-          Tự động đề xuất
-        </button>
-
-        <button
-          type="button"
-          className="btn btn-outline"
-          onClick={onCopyPrevWeek}
-          disabled={loading}
-          title="Sao chép lịch từ tuần ngay trước đó"
-        >
-          <Copy size={15} />
-          Chép tuần trước
-        </button>
-
-        <button
-          type="button"
-          className={`btn ${pairConflictCount > 0 ? 'btn-danger-solid' : 'btn-outline'}`}
-          onClick={onOpenConstraints}
-          disabled={loading}
-          title="Quản lý các cặp nhân viên không được nghỉ chung ngày"
-        >
-          <ShieldAlert size={15} />
-          Ràng buộc ({constraintCount})
+          <Sparkles size={15} />
+          Tự xếp
         </button>
 
         <button
@@ -155,7 +157,7 @@ export default function TopBar({
           title="Xem & duyệt đơn xin nghỉ của nhân viên (hoặc lấy link /xin-nghi)"
         >
           <FileText size={15} />
-          Đơn xin nghỉ{pendingLeaveRequestCount > 0 ? ` (${pendingLeaveRequestCount})` : ''}
+          Đơn nghỉ{pendingLeaveRequestCount > 0 ? ` (${pendingLeaveRequestCount})` : ''}
         </button>
 
         <button
@@ -182,48 +184,121 @@ export default function TopBar({
         <button
           type="button"
           className="btn btn-outline icon-btn"
-          onClick={() => window.print()}
-          title="In trực tiếp từ trình duyệt"
-        >
-          <Printer size={15} />
-        </button>
-
-        <button
-          type="button"
-          className="btn btn-outline"
           onClick={onUndoWeek}
           disabled={loading || undoCount === 0}
           title={
             undoCount > 0
               ? `Hoàn tác: ${lastUndoLabel || 'Thao tác gần nhất'} (còn ${undoCount} bước lưu)`
-              : 'Chưa có bản lịch trước đó để hoàn tác trong tuần này'
+              : 'Chưa có bản lịch trước đó để hoàn tác'
           }
         >
           <Undo2 size={15} />
-          Hoàn tác{undoCount > 0 ? ` (${undoCount})` : ''}
         </button>
 
-        <button
-          type="button"
-          className="btn btn-outline"
-          onClick={onExportBackup}
-          disabled={loading}
-          title="Tải file sao lưu (.json) toàn bộ nhân viên, nhóm, ràng buộc và lịch các tuần"
-        >
-          <Download size={15} />
-          Sao lưu
-        </button>
+        {onToggleTheme && (
+          <button
+            type="button"
+            className="btn btn-outline icon-btn"
+            onClick={onToggleTheme}
+            title={theme === 'dark' ? 'Chuyển sang Giao diện Sáng' : 'Chuyển sang Giao diện Tối'}
+          >
+            {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
+          </button>
+        )}
 
-        <button
-          type="button"
-          className="btn btn-outline"
-          onClick={() => fileInputRef.current?.click()}
-          disabled={loading}
-          title="Khôi phục toàn bộ dữ liệu từ file sao lưu (.json)"
-        >
-          <Upload size={15} />
-          Khôi phục
-        </button>
+        <div className="topbar-more-wrap" ref={moreMenuRef}>
+          <button
+            type="button"
+            className={`btn ${pairConflictCount > 0 ? 'btn-danger-solid' : 'btn-outline'}`}
+            onClick={() => setMoreOpen((v) => !v)}
+            disabled={loading}
+            title="Thêm công cụ (Ràng buộc, Chép tuần, Sao lưu, In, Đăng xuất)"
+          >
+            <MoreHorizontal size={16} />
+            Thêm
+            {pairConflictCount > 0 && <span className="more-alert-dot" />}
+          </button>
+
+          {moreOpen && (
+            <div className="topbar-more-menu">
+              <button
+                type="button"
+                className={`tmm-item ${pairConflictCount > 0 ? 'tmm-danger' : ''}`}
+                onClick={() => runMoreAction(onOpenConstraints)}
+              >
+                <ShieldAlert size={15} />
+                <span>
+                  Ràng buộc nghỉ chung ({constraintCount})
+                  {pairConflictCount > 0 ? ` — ${pairConflictCount} xung đột` : ''}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                className="tmm-item"
+                onClick={() => runMoreAction(onCopyPrevWeek)}
+              >
+                <Copy size={15} />
+                <span>Chép lịch từ tuần trước</span>
+              </button>
+
+              <button
+                type="button"
+                className="tmm-item"
+                onClick={() => runMoreAction(() => window.print())}
+              >
+                <Printer size={15} />
+                <span>In trực tiếp từ trình duyệt</span>
+              </button>
+
+              <div className="tmm-divider" />
+
+              <button
+                type="button"
+                className="tmm-item"
+                onClick={() => runMoreAction(onExportBackup)}
+              >
+                <Download size={15} />
+                <span>Sao lưu dữ liệu (.json)</span>
+              </button>
+
+              <button
+                type="button"
+                className="tmm-item"
+                onClick={() => {
+                  setMoreOpen(false);
+                  fileInputRef.current?.click();
+                }}
+              >
+                <Upload size={15} />
+                <span>Khôi phục từ file (.json)</span>
+              </button>
+
+              <div className="tmm-divider" />
+
+              <button
+                type="button"
+                className="tmm-item tmm-danger"
+                onClick={() => runMoreAction(onClearWeek)}
+              >
+                <Trash2 size={15} />
+                <span>Xóa trắng ô lịch tuần này</span>
+              </button>
+
+              {onLogout && (
+                <button
+                  type="button"
+                  className="tmm-item"
+                  onClick={() => runMoreAction(onLogout)}
+                >
+                  <LogOut size={15} />
+                  <span>Đăng xuất Quản trị viên</span>
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
         <input
           ref={fileInputRef}
           type="file"
@@ -235,27 +310,6 @@ export default function TopBar({
             e.target.value = '';
           }}
         />
-
-        <button
-          type="button"
-          className="btn btn-danger-ghost icon-btn"
-          onClick={onClearWeek}
-          disabled={loading}
-          title="Xóa trắng toàn bộ ô lịch của tuần này"
-        >
-          <Trash2 size={16} />
-        </button>
-
-        {onLogout && (
-          <button
-            type="button"
-            className="btn btn-outline icon-btn"
-            onClick={onLogout}
-            title="Đăng xuất Quản trị viên (khóa màn hình bảng lịch)"
-          >
-            <LogOut size={15} />
-          </button>
-        )}
       </div>
     </header>
   );

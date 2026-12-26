@@ -77,6 +77,45 @@ export default function App() {
   const [mobileViewMode, setMobileViewMode] = useState(() =>
     typeof window !== 'undefined' && window.innerWidth <= 768 ? 'DAY' : 'TABLE'
   );
+  const [theme, setTheme] = useState(() => {
+    try {
+      return window.localStorage.getItem('website_xep_lich_theme') || 'light';
+    } catch {
+      return 'light';
+    }
+  });
+  const [summaryCollapsed, setSummaryCollapsed] = useState(() => {
+    try {
+      return window.localStorage.getItem('website_xep_lich_summary_collapsed') === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try {
+      window.localStorage.setItem('website_xep_lich_theme', theme);
+    } catch {
+      // ignore
+    }
+  }, [theme]);
+
+  const handleToggleTheme = useCallback(() => {
+    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  }, []);
+
+  const handleToggleSummary = useCallback(() => {
+    setSummaryCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('website_xep_lich_summary_collapsed', next ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
 
   const navigateTo = useCallback((nextPath) => {
     if (window.location.pathname !== nextPath) {
@@ -561,6 +600,8 @@ export default function App() {
         undoCount={roster?.undoCount || 0}
         lastUndoLabel={roster?.lastUndoLabel || null}
         loading={loading || busy}
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
         onPrevWeek={() => loadWeek(addDaysIso(weekStart, -7))}
         onNextWeek={() => loadWeek(addDaysIso(weekStart, 7))}
         onPickDate={(d) => loadWeek(d)}
@@ -598,16 +639,30 @@ export default function App() {
       )}
 
       <main className="main-container">
-        <SummaryPanel
-          evaluation={roster?.evaluation}
-          employees={roster?.employees || []}
-          weekStart={weekStart}
-          dates={roster?.dates || []}
-          monthlyEvents={monthlyEventsMap}
-          onPickDate={(d) => loadWeek(d)}
-          onOpenMonthlyEvents={() => setMonthlyEventsModalOpen(true)}
-          onFocusEmployee={handleFocusEmployee}
-        />
+        <div className="summary-collapse-bar no-print">
+          <button
+            type="button"
+            className="summary-collapse-btn"
+            onClick={handleToggleSummary}
+          >
+            {summaryCollapsed
+              ? '▸ Mở rộng Thống kê & Lịch tháng'
+              : '▾ Thu gọn Thống kê & Lịch tháng (mở rộng bảng lịch)'}
+          </button>
+        </div>
+
+        {!summaryCollapsed && (
+          <SummaryPanel
+            evaluation={roster?.evaluation}
+            employees={roster?.employees || []}
+            weekStart={weekStart}
+            dates={roster?.dates || []}
+            monthlyEvents={monthlyEventsMap}
+            onPickDate={(d) => loadWeek(d)}
+            onOpenMonthlyEvents={() => setMonthlyEventsModalOpen(true)}
+            onFocusEmployee={handleFocusEmployee}
+          />
+        )}
 
         <PaintToolbar
           groups={roster?.groups?.length ? roster.groups : DEPARTMENT_GROUPS}

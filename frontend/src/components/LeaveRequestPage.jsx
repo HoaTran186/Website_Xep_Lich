@@ -99,6 +99,7 @@ export default function LeaveRequestPage() {
   const [preCheck, setPreCheck] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [cancellingId, setCancellingId] = useState(null);
+  const [activeTab, setActiveTab] = useState('FORM'); // 'FORM' | 'HISTORY'
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
 
@@ -285,6 +286,24 @@ export default function LeaveRequestPage() {
           <p>Gửi ngày muốn nghỉ phép hoặc nghỉ trong tuần để hệ thống tự động sắp lịch</p>
         </div>
 
+        <div className="portal-tabs">
+          <button
+            type="button"
+            className={`portal-tab-btn ${activeTab === 'FORM' ? 'active' : ''}`}
+            onClick={() => setActiveTab('FORM')}
+          >
+            📝 Gửi đơn mới
+          </button>
+          <button
+            type="button"
+            className={`portal-tab-btn ${activeTab === 'HISTORY' ? 'active' : ''}`}
+            onClick={() => setActiveTab('HISTORY')}
+          >
+            📋 Đơn đã gửi ({myRequests.length})
+          </button>
+        </div>
+
+        {activeTab === 'FORM' ? (
         <form className="portal-form" onSubmit={handleSubmit}>
           {error && <div className="form-error">{error}</div>}
           {successMsg && (
@@ -499,7 +518,7 @@ export default function LeaveRequestPage() {
                 : 'Gửi đơn xin nghỉ'}
           </button>
         </form>
-
+        ) : (
         <div className="portal-history">
           <h3>{employeeId ? 'Đơn xin nghỉ của bạn' : 'Các đơn xin nghỉ gần đây'}</h3>
           {myRequests.length === 0 ? (
@@ -563,6 +582,7 @@ export default function LeaveRequestPage() {
             </div>
           )}
         </div>
+        )}
       </div>
     </div>
   );
